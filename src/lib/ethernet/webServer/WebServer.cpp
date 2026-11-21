@@ -40,6 +40,15 @@
     this->timeToClose = timeToClose;
     this->autoReset = autoReset;
     if (webServer == NULL) {
+      #if SIMULATE == ON
+        // bench test, no Ethernet: serve requests arriving on the third USB serial port
+        SIM_WEB_SERIAL.begin(115200);
+        this->autoReset = false;
+        webServer = (EthernetServer*)1; // marks the server as started, never dereferenced
+        VLF("MSG: Webserver, SIMULATE serving HTTP over SerialUSB2");
+        return;
+      #endif
+
       if (!ethernetManager.init()) {
         DLF("WRN: WebServer, failed to start Ethernet");
         return;
@@ -59,7 +68,12 @@
   void WebServer::handleClient() {
     if (webServer == nullptr && port >= 0 && ethernetManager.isReady()) begin(port, timeToClose, autoReset);
     if (webServer == nullptr) return;
-    client = webServer->available();
+    #if SIMULATE == ON
+      if (!SIM_WEB_SERIAL.available()) return;
+      client.open();
+    #else
+      client = webServer->available();
+    #endif
 
     if (client) {
       WLF("--------------------------------------------------");

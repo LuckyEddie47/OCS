@@ -8,6 +8,11 @@
 #define STEP_WAVE_FORM SQUARE
 #endif
 
+// bench test simulation (sensors, switches, roof/mount behaviour and HTTP over a second USB serial port), see src/plugins/sim/README.md
+#ifndef SIMULATE
+#define SIMULATE                       OFF
+#endif
+
 // host name for this microcontroller, by default used for the following if enabled/supported:
 // PRODUCT_DESCRIPTION    the user friendly name for this device, appears on websites etc.
 // HOST_NAME              the name ESP WiFi provides to any DHCP server (Ethernet doesn't support this)
@@ -144,6 +149,12 @@
 // for other default IP settings see the file:
 // src/lib/wifi/WifiManager.defaults.h
 
+#if SIMULATE == ON
+// bench test, there is no network so leave the network-only services off
+#undef MDNS_SERVER
+#define MDNS_SERVER                    OFF
+#endif
+
 #ifndef MDNS_SERVER
 #define MDNS_SERVER                    ON
 #endif
@@ -152,7 +163,9 @@
 #define MDNS_NAME                      HOST_NAME
 #endif
 
-#if ASCOM_ALPACA_SERVER == OFF
+#if SIMULATE == ON
+#define SERIAL_SERVER                  OFF
+#elif ASCOM_ALPACA_SERVER == OFF
 // optional Arduino Serial class work-alike IP command servers (listen to clients)
 // OFF, STANDARD (9999), PERSISTENT (Ethernet: 9998, Wi-Fi: 9996 to 9998), or BOTH
 #define SERIAL_SERVER                  BOTH

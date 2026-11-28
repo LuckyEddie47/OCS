@@ -174,6 +174,11 @@
 #define THERMOSTAT_SENSOR_TIMEOUT       120                        // seconds since the last valid indoor sample
 #endif
 
+// show peak wind speeds on the wind speed chart (so older Config.h files without it still build)
+#ifndef WEATHER_WIND_PEAKS
+#define WEATHER_WIND_PEAKS             OFF
+#endif
+
 #if DEBUG_CONNECT_CHECK == ON
 #define CHECK_FAST                     3600.0
 #else

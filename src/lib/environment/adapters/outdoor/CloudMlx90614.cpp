@@ -43,6 +43,9 @@ void Mlx90614w::poll() {
   if (!active) return;
   Sample sample;
   mlxSensor.readSample(sample);
+  #ifdef MLX_OFFSET
+    sample.set(Metric::SkyTemperature, sample.get(Metric::SkyTemperature) + MLX_OFFSET);
+  #endif
   // Environment validation retains the existing -100..+100 C sky range.
   sourceCloudMlx90614Outdoor.publish(sample);
 }

@@ -627,10 +627,17 @@ bool Roof::safeToMove() {
   #endif
 
   #if SERIAL_ONSTEP != OFF
-    char result[80];
-    if (mount.commandString(":GU#", result)) {
-      roofCheck = (strlen(result) > 0 && result[strlen(result) - 1] == '#' && strchr(result, 'P'));
-    } else roofCheck = false;
+    // while the roof moves this is called every 10ms, ask the mount at most once a second
+    static bool mountCheck = false;
+    static unsigned long lastMountCheck = 0;
+    if (!isMoving() || (long)(millis() - lastMountCheck) >= 1000) {
+      lastMountCheck = millis();
+      char result[80];
+      if (mount.commandString(":GU#", result)) {
+        mountCheck = (strlen(result) > 0 && result[strlen(result) - 1] == '#' && strchr(result, 'P'));
+      } else mountCheck = false;
+    }
+    roofCheck = mountCheck;
   #endif
 
   return interlockCheck && roofCheck;

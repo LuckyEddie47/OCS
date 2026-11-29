@@ -68,7 +68,7 @@ int MountCmd::commandBool(const char* cmd, long timeOutMs) {
 
   if ((long)(timeout - millis()) <= 0) { DF("WRN: cmd "); D(cmd); DLF(" timed out"); }
 
-  return (response[0] != 0);
+  return (response[0] == '1');
 }
 
 int MountCmd::commandString(const char* cmd, char* response, long timeOutMs) {
@@ -120,7 +120,7 @@ int MountCmd::commandString(const char* cmd, char* response, long timeOutMs) {
   }
   if ((long)(timeout - millis()) <= 0) { DF("WRN: cmd \""); D(cmd); DLF("\" timed out"); }
 
-  return response[strlen(response) - 1] == '#';
+  return responsePos > 0 && response[responsePos - 1] == '#';
 }
 
 MountCmd mount;

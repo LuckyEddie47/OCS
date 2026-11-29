@@ -132,7 +132,7 @@ bool Roof::close() {
     if (!safetyOverride && !safeToMove() && !waitingForPark) {
       VF("MSG: Start park monitor task (rate 1000ms priority 7)... ");
       if (tasks.add(1000, 0, true, 7, parkCheckWrapper, "pkPoll")) { VLF("success"); waitingForPark++; } else { VLF("FAILED!"); }
-      parkMount();
+      if (!parkMount()) DLF("WRN: Roof, mount did not accept the park request");
       return true;
     }
   #endif

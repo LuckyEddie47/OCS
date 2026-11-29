@@ -130,8 +130,8 @@ void Relay::pwm() {
 
     // ROOF safety shutoff (via direction relays) here in an ISR where it can't be blocked by anything just incase the main-loop blocks
     if (ROOF_MOTOR_RELAY_MOMENTARY == OFF) {
-      if (isOn(ROOF_MOTOR_OPEN_RELAY) && sense.isOn(ROOF_LIMIT_OPENED_SENSE)) roof.stop();
-      if (isOn(ROOF_MOTOR_CLOSE_RELAY) && sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) roof.stop();
+      if (isOn(ROOF_MOTOR_OPEN_RELAY) && sense.isOn(ROOF_LIMIT_OPENED_SENSE)) off(ROOF_MOTOR_OPEN_RELAY);
+      if (isOn(ROOF_MOTOR_CLOSE_RELAY) && sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) off(ROOF_MOTOR_CLOSE_RELAY);
     }
   #endif
 }

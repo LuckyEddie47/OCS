@@ -4,364 +4,335 @@
 
 #include "Mqtt.h"
 
-// Include the task system
 #include "../../lib/tasks/OnTask.h"
+#include "../../lib/commands/BufferCmds.h"
 
-// Compile-time warning if using default HOST_NAME
-// This message appears here (in .cpp) so it only shows once during compilation
-#if defined(HOST_NAME) && !defined(MQTT_DEVICE_ID_OVERRIDE)
-  #pragma message "MQTT Plugin: Using HOST_NAME for device ID. Ensure HOST_NAME contains only letters, numbers, underscore (_), and hyphen (-). Spaces and special characters will cause runtime error."
+#if defined(WATCHDOG)
+  #include "../../observatory/Observatory.h"
+  #define MQTT_COMMAND_TARGET observatory
+#else
+  #include "../../telescope/Telescope.h"
+  #if defined(MOUNT_PRESENT) && defined(MQTT_TRANSPORT_CONNECT_WAITS)
+    #include "../../telescope/mount/Mount.h"
+    #define MQTT_HOLD_CONNECT_WHILE_SLEWING
+  #endif
+  #define MQTT_COMMAND_TARGET telescope
 #endif
 
 Mqtt mqtt;
-Mqtt* Mqtt::instance = nullptr;
 
-// Include platform-specific controller headers
-#if defined(WATCHDOG)
-  #include "../../observatory/Observatory.h"
-#else
-  #include "../../telescope/Telescope.h"
-#endif
+// command side only: parses MQTT payloads exactly as a serial channel parses its input
+static Buffer mqttBuffer;
 
-// Wrapper function for task system
-void mqttWrapper() { mqtt.poll(); }
+void mqttExecuteWrapper() { mqtt.executePoll(); }
+void mqttNetworkWrapper() { mqtt.networkPoll(); }
+
+static bool mqttMessage(const uint8_t *payload, uint16_t length, uint8_t flags) { return mqtt.receive(payload, length, flags); }
+static void mqttState(bool online) { mqtt.connectionChanged(online); }
 
 bool Mqtt::validateDeviceId(const char* deviceId) {
   if (!deviceId || deviceId[0] == '\0') {
     DLF("ERR: MQTT Plugin, MQTT_DEVICE_ID cannot be empty");
     return false;
   }
-  
+
   // Validate characters: A-Z, a-z, 0-9, underscore, hyphen
   for (int i = 0; deviceId[i] != '\0' && i < 64; i++) {
     char c = deviceId[i];
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || 
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
           (c >= '0' && c <= '9') || c == '_' || c == '-')) {
       DF("ERR: MQTT Plugin, MQTT_DEVICE_ID contains invalid character '");
       D(c);
-      DLF("' at position ");
+      DF("' at position ");
       DL(i);
       DLF("ERR: MQTT Plugin, Only letters (A-Z, a-z), numbers (0-9), underscore (_), and hyphen (-) are allowed");
       return false;
     }
   }
-  
+
   return true;
+}
+
+// "a.b.c.d" only: host names would need a DNS lookup, and those wait
+bool Mqtt::parseIp(const char *text, uint8_t ip[4]) {
+  int part = 0, value = -1;
+  for (const char *p = text; ; p++) {
+    if (*p >= '0' && *p <= '9') {
+      value = (value < 0 ? 0 : value*10) + (*p - '0');
+      if (value > 255) return false;
+    } else
+    if (*p == '.' || *p == 0) {
+      if (value < 0 || part > 3) return false;
+      ip[part++] = value;
+      value = -1;
+      if (*p == 0) break;
+    } else return false;
+  }
+  return part == 4;
 }
 
 void Mqtt::init() {
   if (initialized) return;
-  
+
   VLF("MSG: MQTT Plugin, initializing");
-  
+
   if (!validateDeviceId(MQTT_DEVICE_ID)) {
     DLF("ERR: MQTT Plugin, initialization failed due to invalid MQTT_DEVICE_ID");
     DLF("ERR: MQTT Plugin, check HOST_NAME or override MQTT_DEVICE_ID in Mqtt.h");
     return;
   }
-  
-  instance = this;
-  lastReconnectAttempt = 0;
-  lastPollTime = 0;
-  networkAvailable = false;
-  processingMqttCommand = false;
-  wasConnected = false;
-  disconnectedSince = 0;
-  firstConnectAttempt = true;
-  
-  // Use strncpy for safe string copying with bounds checking
-  strncpy(clientId, MQTT_CLIENT_ID, sizeof(clientId) - 1);
-  clientId[sizeof(clientId) - 1] = '\0';
-  
-  strncpy(topicCommand, MQTT_TOPIC_COMMAND, sizeof(topicCommand) - 1);
-  topicCommand[sizeof(topicCommand) - 1] = '\0';
-  
-  strncpy(topicResponse, MQTT_TOPIC_RESPONSE, sizeof(topicResponse) - 1);
-  topicResponse[sizeof(topicResponse) - 1] = '\0';
-  
-  strncpy(topicEcho, MQTT_TOPIC_ECHO, sizeof(topicEcho) - 1);
-  topicEcho[sizeof(topicEcho) - 1] = '\0';
-  
-  strncpy(topicStatus, MQTT_TOPIC_STATUS, sizeof(topicStatus) - 1);
-  topicStatus[sizeof(topicStatus) - 1] = '\0';
-  
-  mqttClient.setClient(netClient);
-  mqttClient.setServer(MQTT_BROKER_HOST, MQTT_BROKER_PORT);
-  mqttClient.setCallback(Mqtt::callback);
-  mqttClient.setKeepAlive(MQTT_KEEPALIVE);
-  mqttClient.setBufferSize(MQTT_MSG_BUFFER_SIZE);
-  
-  VLF("MSG: MQTT Plugin, configured");
-  VF("MSG: MQTT Plugin, platform: "); VL(MQTT_PLATFORM);
-  VF("MSG: MQTT Plugin, device ID: "); VL(MQTT_DEVICE_ID);
-  VF("MSG: MQTT Plugin, broker: "); V(MQTT_BROKER_HOST); V(":"); VL(MQTT_BROKER_PORT);
-  VF("MSG: MQTT Plugin, client ID: "); VL(clientId);
-  VF("MSG: MQTT Plugin, command topic: "); VL(topicCommand);
-  VF("MSG: MQTT Plugin, response topic: "); VL(topicResponse);
-  
-  checkNetwork();
-  
-  if (networkAvailable) {
-    connect();
-  }
-  
-  initialized = true;
-  VLF("MSG: MQTT Plugin, initialization complete");
-  
-  // Register poll task to run every 100ms at priority 7
-  VF("MSG: MQTT Plugin, start poll task (rate 100ms priority 7)... ");
-  if (tasks.add(100, 0, true, 7, mqttWrapper, "MQTTpol")) {
-    VLF("success");
-  } else {
-    VLF("FAILED!");
-  }
-}
 
-void Mqtt::poll() {
-  if (!initialized) return;
-  
-  unsigned long now = millis();
-  if (now - lastPollTime < 100) return;
-  lastPollTime = now;
-  
-  static unsigned long lastNetworkCheck = 0;
-  if (now - lastNetworkCheck > 10000) {
-    checkNetwork();
-    lastNetworkCheck = now;
-  }
-  
-  if (!networkAvailable) return;
-  
-  if (!mqttClient.connected()) {
-    if (wasConnected) {
-      wasConnected = false;
-      disconnectedSince = now;
-      VLF("WRN: MQTT Plugin, connection lost");
-    }
-    
-    if (now - lastReconnectAttempt > MQTT_RECONNECT_DELAY) {
-      lastReconnectAttempt = now;
-      if (reconnect()) {
-        lastReconnectAttempt = 0;
-      }
-    }
-  } else {
-    if (!wasConnected) {
-      wasConnected = true;
-    }
-    mqttClient.loop();
-  }
-}
-
-// Check network availability using manager state and link status
-void Mqtt::checkNetwork() {
-  #if OPERATIONAL_MODE == WIFI
-    // Use wifiManager state and WiFi connection status
-    networkAvailable = wifiManager.active && (WiFi.status() == WL_CONNECTED);
-    if (!networkAvailable && wasConnected) {
-      VLF("WRN: MQTT Plugin, WiFi not connected");
-    }
-  #elif OPERATIONAL_MODE >= ETHERNET_FIRST && OPERATIONAL_MODE <= ETHERNET_LAST
-    // Use ethernetManager state and Ethernet link status
-    networkAvailable = ethernetManager.active && (Ethernet.linkStatus() == LinkON);
-    if (!networkAvailable && wasConnected) {
-      VLF("WRN: MQTT Plugin, Ethernet not connected");
-    }
-  #endif
-}
-
-void Mqtt::connect() {
-  VLF("MSG: MQTT Plugin, attempting connection");
-  
-  if (!networkAvailable) {
-    VLF("WRN: MQTT Plugin, network not available");
+  uint8_t ip[4];
+  if (!parseIp(MQTT_BROKER_HOST, ip)) {
+    DF("ERR: MQTT Plugin, MQTT_BROKER_HOST must be an IP address such as \"192.168.1.100\", not "); DL(MQTT_BROKER_HOST);
+    DLF("ERR: MQTT Plugin, initialization failed");
     return;
   }
-  
-  reconnect();
+
+  client.configure(ip, MQTT_BROKER_PORT, MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD,
+                   MQTT_TOPIC_STATUS, MQTT_TOPIC_COMMAND, mqttMessage, mqttState);
+
+  VF("MSG: MQTT Plugin, device ID: "); VL(MQTT_DEVICE_ID);
+  VF("MSG: MQTT Plugin, broker: "); V(MQTT_BROKER_HOST); V(":"); VL(MQTT_BROKER_PORT);
+  VF("MSG: MQTT Plugin, client ID: "); VL(MQTT_CLIENT_ID);
+  VF("MSG: MQTT Plugin, network: "); VL(MQTT_TRANSPORT_NAME);
+  VF("MSG: MQTT Plugin, command topic: "); VL(MQTT_TOPIC_COMMAND);
+  VF("MSG: MQTT Plugin, response topic: "); VL(MQTT_TOPIC_RESPONSE);
+
+  VF("MSG: MQTT Plugin, start command task (rate 2ms priority 5)... ");
+  if (tasks.add(2, 0, true, 5, mqttExecuteWrapper, "MQTTcmd")) { VLF("success"); } else { VLF("FAILED!"); return; }
+
+  // the broker connection is made by the network task, so start-up never waits for it
+  VF("MSG: MQTT Plugin, start network task (rate 10ms priority 7)... ");
+  if (tasks.add(10, 0, true, 7, mqttNetworkWrapper, "MQTTnet")) { VLF("success"); } else { VLF("FAILED!"); return; }
+
+  initialized = true;
 }
 
-bool Mqtt::reconnect() {
-  if (mqttClient.connected()) return true;
-  
-  if (firstConnectAttempt) {
-    VLF("MSG: MQTT Plugin, connecting to broker");
-    firstConnectAttempt = false;
-  }
-  
-  bool connected = false;
-  
-  if (strlen(MQTT_USERNAME) > 0 && strlen(MQTT_PASSWORD) > 0) {
-    connected = mqttClient.connect(clientId, MQTT_USERNAME, MQTT_PASSWORD,
-                                   topicStatus, MQTT_QOS, true, "offline");
-  } else {
-    connected = mqttClient.connect(clientId, topicStatus, MQTT_QOS, true, "offline");
-  }
-  
-  if (connected) {
-    VLF("MSG: MQTT Plugin, connected to broker");
-    
-    if (disconnectedSince > 0) {
-      unsigned long downtime = millis() - disconnectedSince;
-      char msg[MQTT_MSG_BUFFER_SIZE];
-      snprintf(msg, sizeof(msg), "Connection restored after %lu seconds - commands and responses during this period were not published to MQTT", downtime / 1000);
-      publishMessage(topicEcho, msg);
-      disconnectedSince = 0;
-    }
-    
-    publishMessage(topicStatus, "online", true);
-    
-    if (mqttClient.subscribe(topicCommand, MQTT_QOS)) {
-      VF("MSG: MQTT Plugin, subscribed to "); VL(topicCommand);
-    } else {
-      VLF("ERR: MQTT Plugin, subscription failed");
-    }
-    
-    firstConnectAttempt = true;
-    return true;
-  } else {
-    VF("ERR: MQTT Plugin, connection failed, rc="); VL(mqttClient.state());
-    return false;
-  }
-}
+// ---------------------------------------------------------------------------------------
+// Network side
 
-void Mqtt::callback(char* topic, byte* payload, unsigned int length) {
-  if (instance == nullptr) return;
-  
-  if (length >= MQTT_CMD_BUFFER_SIZE) {
-    length = MQTT_CMD_BUFFER_SIZE - 1;
-  }
-  
-  memcpy(instance->cmdBuffer, payload, length);
-  instance->cmdBuffer[length] = '\0';
-  
-  VF("MSG: MQTT Plugin, received: "); VL(instance->cmdBuffer);
-  
-  instance->processCommand(instance->cmdBuffer);
-}
+void Mqtt::networkPoll() {
+  if (!initialized) return;
 
-void Mqtt::buildCommandString(char* dest, size_t destSize, const char* command, const char* parameter) {
-  snprintf(dest, destSize, "%s%s", command, parameter ? parameter : "");
-}
-
-void Mqtt::processCommand(const char* command) {
-  processingMqttCommand = true;
-  
-  responseBuffer[0] = '\0';
-  
-  char cmdCopy[MQTT_CMD_BUFFER_SIZE];
-  strncpy(cmdCopy, command, MQTT_CMD_BUFFER_SIZE - 1);
-  cmdCopy[MQTT_CMD_BUFFER_SIZE - 1] = '\0';
-  
-  // Parse command into command and parameter parts
-  // OnStep commands are format :CCCppp# where CCC is command, ppp is parameter
-  char cmd[MQTT_CMD_BUFFER_SIZE] = "";
-  char param[MQTT_CMD_BUFFER_SIZE] = "";
-  
-  // Skip leading colon if present
-  char* start = cmdCopy;
-  if (start[0] == ':') start++;
-  
-  // Find the # terminator and null it
-  char* end = strchr(start, '#');
-  if (end) *end = '\0';
-  
-  // Split at first non-letter character for parameter
-  int i = 0;
-  while (i < MQTT_CMD_BUFFER_SIZE - 1 && start[i] && 
-         ((start[i] >= 'A' && start[i] <= 'Z') || (start[i] >= 'a' && start[i] <= 'z'))) {
-    cmd[i] = start[i];
-    i++;
-  }
-  cmd[i] = '\0';
-  
-  // Rest is parameter
-  if (start[i]) {
-    strcpy(param, &start[i]);
-  }
-  
-  CommandError cmdError = CE_NONE;
-  bool supressFrame = false;
-  bool numericReply = true;
-  bool success = false;
-  
-  #if defined(WATCHDOG)
-    success = observatory.command(responseBuffer, cmd, param, &supressFrame, &numericReply, &cmdError);
-  #else
-    success = telescope.command(responseBuffer, cmd, param, &supressFrame, &numericReply, &cmdError);
+  bool connectAllowed = true;
+  #ifdef MQTT_HOLD_CONNECT_WHILE_SLEWING
+    // here a connection attempt can wait up to MQTT_ETHERNET_CONNECT_TIMEOUT, so not while slewing
+    connectAllowed = !mount.isSlewing();
   #endif
-  
-  if (success || cmdError == CE_NONE) {
-    // Add frame if not suppressed
-    if (!supressFrame && responseBuffer[0] != '\0') {
-      size_t len = strlen(responseBuffer);
-      if (len < MQTT_MSG_BUFFER_SIZE - 1 && responseBuffer[len-1] != '#') {
-        strcat(responseBuffer, "#");
-      }
+  client.poll(connectAllowed);
+
+  if (client.online()) {
+    publishPending();
+    client.flush();
+  } else
+  if (client.getState() <= MQTT_TCP) {
+    // nothing can be published now, so don't let old messages pile up
+    outQueue.clear();
+  }
+}
+
+void Mqtt::connectionChanged(bool online) {
+  if (online) {
+    if (everConnected && disconnectedSince != 0) {
+      snprintf(message, sizeof(message), "Connection restored after %lu seconds - commands and responses during this period were not published to MQTT", (millis() - disconnectedSince)/1000UL);
+      client.publish(MQTT_TOPIC_ECHO, message);
     }
-    publishCommandEcho(command, responseBuffer, "MQTT");
+    everConnected = true;
+    disconnectedSince = 0;
   } else {
-    snprintf(responseBuffer, sizeof(responseBuffer), "ERROR: %d", (int)cmdError);
-    publishCommandEcho(command, responseBuffer, "MQTT");
+    disconnectedSince = millis();
+    if (disconnectedSince == 0) disconnectedSince = 1;
+    outQueue.clear();
   }
-  
-  processingMqttCommand = false;
 }
 
-void Mqtt::publishMessage(const char* topic, const char* message, bool retain) {
-  if (!mqttClient.connected()) return;
-  
-  mqttClient.publish(topic, (uint8_t*)message, strlen(message), retain);
+// An incoming message on the command topic. Returns false if it can't be taken yet: the client
+// then offers it again later and reads nothing more from the broker meanwhile.
+bool Mqtt::receive(const uint8_t *payload, uint16_t length, uint8_t flags) {
+  // an empty message is how a retained command is removed, not a command
+  if (length == 0) return true;
+
+  // ignore surrounding white space, such as the new line some tools add
+  unsigned int start = 0, end = length;
+  while (start < end && isspace(payload[start])) start++;
+  while (end > start && isspace(payload[end - 1])) end--;
+  if (start == end) return true;
+
+  // accept a bare command too: add the ':' and '#' a serial client would send
+  bool opened = payload[start] == ':' || payload[start] == ';';
+  bool closed = payload[end - 1] == '#';
+  unsigned int needed = (end - start) + (opened ? 0 : 1) + (closed ? 0 : 1);
+  bool hasNul = memchr(payload + start, 0, end - start) != NULL;
+  bool retained = flags & MQTT_MSG_RETAINED;
+
+  if (retained || needed > MQTT_CMD_LENGTH || hasNul || (flags & MQTT_MSG_TRUNCATED)) {
+    if (outQueue.spaces() < 1) return false;
+    MqttOutbound out;
+    out.kind = retained ? MQTT_OUT_IGNORED : MQTT_OUT_REJECTED;
+    unsigned int n = end - start > 40 ? 40 : end - start;
+    if (hasNul) strcpy(out.command, "(binary)"); else {
+      memcpy(out.command, payload + start, n); out.command[n] = 0;
+      if (end - start > 40 || (flags & MQTT_MSG_TRUNCATED)) strcat(out.command, "...");
+    }
+    strcpy(out.reply, retained ? "retained, not run" : hasNul ? "contains a NUL" : "too long");
+    outQueue.send(out);
+    if (retained) { VF("MSG: MQTT Plugin, ignored a retained command: "); VL(out.command); }
+    return true;
+  }
+
+  if (inQueue.spaces() < 1) return false;
+
+  MqttInbound in;
+  unsigned int n = 0;
+  if (!opened) in.text[n++] = ':';
+  memcpy(in.text + n, payload + start, end - start); n += end - start;
+  if (!closed) in.text[n++] = '#';
+  in.text[n] = 0;
+  inQueue.send(in);
+
+  VF("MSG: MQTT Plugin, received: "); VL(in.text);
+  return true;
 }
 
-void Mqtt::publishCommandEcho(const char* command, const char* response, const char* source) {
-  if (!mqttClient.connected()) return;
-  
-  char message[MQTT_MSG_BUFFER_SIZE];
-  
-  // Use snprintf with precision specifiers to safely truncate long strings
-  // Format string adds ~37 chars: "Received: ", ", Response: ", ", Source: "
-  // Limit command to 150 chars and response to 250 chars for safety
-  snprintf(message, sizeof(message), "Received: %.150s, Response: %.250s, Source: %s", 
-           command, response, source);
-  
-  publishMessage(topicEcho, message);
-  publishMessage(topicResponse, response);
-  
-  VF("MSG: MQTT Plugin, published echo: "); VL(message);
+void Mqtt::publishPending() {
+  if (droppedOutbound != reportedDropped) {
+    snprintf(message, sizeof(message), "WRN: %lu echoes or responses were not published (queue full)", droppedOutbound - reportedDropped);
+    if (!client.publish(MQTT_TOPIC_ECHO, message)) return;
+    reportedDropped = droppedOutbound;
+  }
+
+  for (int i = 0; i < MQTT_PUBLISH_PER_PASS; i++) {
+    MqttOutbound *out = outQueue.peek();
+    if (out == NULL) return;
+
+    const char *response = NULL;
+    switch (out->kind) {
+      case MQTT_OUT_RESPONSE:
+        snprintf(message, sizeof(message), "Received: %s, Response: %s, Source: MQTT", out->command, out->reply);
+        response = out->reply;
+      break;
+      case MQTT_OUT_ECHO_OTHER:
+        snprintf(message, sizeof(message), "Received: %s, Source: OTHER", out->command);
+      break;
+      case MQTT_OUT_REJECTED:
+        snprintf(message, sizeof(message), "Rejected: %s, Response: 0, Source: MQTT (%s)", out->command, out->reply);
+        response = "0";
+      break;
+      case MQTT_OUT_IGNORED:
+        snprintf(message, sizeof(message), "Ignored: %s, Source: MQTT (%s)", out->command, out->reply);
+      break;
+    }
+
+    // both parts go together or not at all, so the echo and response topics stay in step
+    int needed = MqttClient::publishSize(MQTT_TOPIC_ECHO, strlen(message));
+    if (response) needed += MqttClient::publishSize(MQTT_TOPIC_RESPONSE, strlen(response));
+    if (client.txFree() < needed) return;
+
+    client.publish(MQTT_TOPIC_ECHO, message);
+    if (response) client.publish(MQTT_TOPIC_RESPONSE, response);
+    outQueue.drop();
+  }
 }
 
-#if defined(WATCHDOG)
+// ---------------------------------------------------------------------------------------
+// Command side: runs in the main loop at priority 5, as a serial command channel does
+
+void Mqtt::executePoll() {
+  if (!initialized) return;
+
+  // one command per pass, and only when its response can be queued
+  if (outQueue.spaces() < 1) return;
+
+  if (currentPos < 0) {
+    if (!inQueue.receive(current)) return;
+    currentPos = 0;
+    mqttBuffer.flush();
+  }
+
+  bool ready = false;
+  while (current.text[currentPos] != 0 && !ready) ready = mqttBuffer.add(current.text[currentPos++]);
+  if (current.text[currentPos] == 0) currentPos = -1;
+  if (!ready) { mqttBuffer.flush(); return; }
+
+  // the same steps as CommandProcessor::poll() and CommandProcessor::command()
+  char *cmd = mqttBuffer.getCmd();
+  char *parameter = mqttBuffer.getParameter();
+
+  MqttOutbound out;
+  out.kind = MQTT_OUT_RESPONSE;
+  snprintf(out.command, sizeof(out.command), ":%s%s#", cmd, parameter);
+
+  char reply[MQTT_REPLY_LENGTH] = "";
+  bool numericReply = true;
+  bool suppressFrame = false;
+  CommandError commandError = CE_NONE;
+
+  if (cmd[0] == (char)6 && cmd[1] == '0') {
+    // the buffer's notice that the command's checksum failed
+    strcpy(reply, "CK_FAIL");
+    numericReply = false;
+  } else
+  if (cmd[0] == 'G' && cmd[1] == 'E' && parameter[0] == 0) {
+    // :GE# get last command error numeric code, as a serial channel has its own
+    snprintf(reply, sizeof(reply), "%02d", (int)lastCommandError);
+    numericReply = false;
+  } else {
+    executingCommand = cmd;
+    bool handled = MQTT_COMMAND_TARGET.command(reply, cmd, parameter, &suppressFrame, &numericReply, &commandError);
+    executingCommand = NULL;
+    if (!handled && commandError != CE_0 && commandError != CE_1) commandError = CE_CMD_UNKNOWN;
+  }
+  reply[MQTT_REPLY_LENGTH - 1] = 0;
+
+  if (numericReply) {
+    if (commandError != CE_NONE && commandError != CE_1) strcpy(reply, "0"); else strcpy(reply, "1");
+    suppressFrame = true;
+  }
+
+  if (strlen(reply) > 0 || mqttBuffer.checksum) {
+    if (mqttBuffer.checksum) {
+      size_t len = strlen(reply);
+      if (len > MQTT_REPLY_LENGTH - 5) { len = MQTT_REPLY_LENGTH - 5; reply[len] = 0; }
+      uint8_t cks = 0;
+      for (size_t i = 0; i < len; i++) cks += reply[i];
+      snprintf(reply + len, 3, "%02X", cks);
+      reply[len + 2] = mqttBuffer.getSeq()[0];
+      reply[len + 3] = 0;
+      suppressFrame = false;
+    }
+    if (!suppressFrame) {
+      size_t len = strlen(reply);
+      if (len > MQTT_REPLY_LENGTH - 2) len = MQTT_REPLY_LENGTH - 2;
+      reply[len] = '#'; reply[len + 1] = 0;
+    }
+  }
+
+  if (commandError != CE_NULL) lastCommandError = commandError;
+
+  strncpy(out.reply, reply, sizeof(out.reply) - 1);
+  out.reply[sizeof(out.reply) - 1] = 0;
+  // a command that yields can let other channels fill the queue first, so this can still fail
+  if (!outQueue.send(out)) droppedOutbound++;
+
+  mqttBuffer.flush();
+}
+
+// Called for every command from every channel (PLUGIN command processing). Never blocks:
+// commands from other channels are queued and published by the network side.
 bool Mqtt::command(char reply[], char command[], char parameter[], bool *supressFrame, bool *numericReply, CommandError *commandError) {
-  return processCommandChannel(reply, command, parameter, supressFrame, numericReply, commandError);
-}
-#else
-bool Mqtt::commandProcessing(char *reply, char *command, char *parameter, bool *supressFrame, bool *numericReply, CommandError *commandError) {
-  return processCommandChannel(reply, command, parameter, supressFrame, numericReply, commandError);
-}
-#endif
+  (void)reply; (void)supressFrame; (void)numericReply; (void)commandError;
 
-bool Mqtt::processCommandChannel(char *reply, char *command, char *parameter, bool *supressFrame, bool *numericReply, CommandError *commandError) {
-  // Broadcast commands from other channels to MQTT while allowing normal processing
-  
-  if (!initialized || !mqttClient.connected()) return false;
-  
-  if (processingMqttCommand) return false;
-  
-  char fullCommand[MQTT_CMD_BUFFER_SIZE];
-  buildCommandString(fullCommand, sizeof(fullCommand), command, parameter);
-  
-  if (strlen(fullCommand) > 0 && strlen(fullCommand) < MQTT_CMD_BUFFER_SIZE - 2) {
-    // Add framing for proper command format
-    char framedCommand[MQTT_CMD_BUFFER_SIZE];
-    snprintf(framedCommand, sizeof(framedCommand), ":%s#", fullCommand);
-    
-    char message[MQTT_MSG_BUFFER_SIZE];
-    snprintf(message, sizeof(message), "Received: %.450s, Source: OTHER", framedCommand);
-    publishMessage(topicEcho, message);
-    
-    VF("MSG: MQTT Plugin, broadcast command from other channel: "); VL(framedCommand);
-  }
-  
+  if (!initialized || !client.online()) return false;
+
+  // our own command, published with its response
+  if (command == executingCommand) return false;
+
+  MqttOutbound out;
+  out.kind = MQTT_OUT_ECHO_OTHER;
+  snprintf(out.command, sizeof(out.command), ":%s%s#", command, parameter);
+  out.reply[0] = 0;
+  if (!outQueue.send(out)) droppedOutbound++;
+
   return false;
 }

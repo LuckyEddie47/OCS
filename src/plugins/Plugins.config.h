@@ -17,6 +17,9 @@
 //#include "sample/Sample.h"              //         Specify the header file to include the class.
 
 #define PLUGIN1                      mqtt //  OFF, Specify the class instance (same as plugin directory name) to enable.    Option
+#define MQTT_BROKER_HOST         "192.168.7.215"
+#define MQTT_USERNAME            "***"
+#define MQTT_PASSWORD            "**********"
 #include "mqtt/Mqtt.h"                    //         Specify the header file to include the class.
 #define PLUGIN1_COMMAND_PROCESSING     ON //    OFF, Set to ON for plugins that allow command processing
 

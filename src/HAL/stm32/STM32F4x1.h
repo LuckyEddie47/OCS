@@ -51,16 +51,7 @@
 
 // Non-volatile storage ------------------------------------------------------------------------------
 #undef E2END
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #if PINMAP == MaxSTM3I
-    // The MaxPCB3I has an 8192 byte EEPROM built-in (rated for 5M write cycles)
-    #define NV_DRIVER NV_2464
-  #else
-    // fall back to the DS3231/AT24C32
-    #define NV_DRIVER NV_AT24C32
-  #endif
-#endif
+// External EEPROM defaults are selected by the pinmap or NvSelect.h fallback.
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -69,7 +60,6 @@
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
 #define HAL_INIT() { \
-  analogWriteResolution((int)log2(ANALOG_WRITE_RANGE + 1)); \
 }
 
 //---------------------------------------------------------------------------------------------------
@@ -80,9 +70,3 @@
 
 // MCU reset
 #define HAL_RESET() NVIC_SystemReset()
-
-// a really short fixed delay (none needed)
-#define HAL_DELAY_25NS()
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))

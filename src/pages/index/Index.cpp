@@ -1,7 +1,6 @@
 // index ----------------------------------------------------------------------
 #include "Index.h"
-#define WEB_SERVER ON
-#if WEB_SERVER == ON
+#if WEB_SERVER_DEFAULT_INSTANCE == ON
   #include "StatusTile.h"
   #include "WeatherTile.h"
   #include "PowerTile.h"

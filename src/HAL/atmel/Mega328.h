@@ -42,10 +42,7 @@
 #endif
 
 // Non-volatile storage ----------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_EEPROM
-#endif
+#define HAL_NV_DRIVER_DEFAULT NV_EEPROM
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -56,10 +53,8 @@
 
 #define HAL_INIT() { \
   analogReference(DEFAULT); \
+  HAL_FAST_TICKS_INIT(); \
 }
 
 //---------------------------------------------------------------------------------------------------
 // Misc. includes to support this processor's operation
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))

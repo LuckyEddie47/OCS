@@ -20,8 +20,8 @@
 #endif
 
 // Lower limit (fastest) step rate in us for this platform (in SQW mode) and width of step pulse
-#define HAL_MAXRATE_LOWER_LIMIT 76.8
-#define HAL_PULSE_WIDTH 10000 // in ns, estimated
+#define HAL_MAXRATE_LOWER_LIMIT 25
+#define HAL_PULSE_WIDTH 500 // in ns, estimated
 
 // New symbol for the default I2C port -------------------------------------------------------------
 #include <Wire.h>
@@ -33,9 +33,8 @@
 #endif
 
 // Non-volatile storage ----------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_AT24C32
+#if !defined(__MBED__)
+  #define HAL_NV_DRIVER_DEFAULT NV_PICO
 #endif
 
 //--------------------------------------------------------------------------------------------------
@@ -45,14 +44,11 @@
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
 
-#define HAL_INIT() { \
-}
-
 // MCU reset
 #define HAL_RESET() (*((volatile uint32_t*)(PPB_BASE + 0x0ED0C))) = 0x5FA0004;
 
 //---------------------------------------------------------------------------------------------------
 // Misc. includes to support this processor's operation
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))
+#if !defined(__MBED__)
+  #include "PicoGpio.h"
+#endif

@@ -9,7 +9,10 @@
 #include "Alpaca.h"
 #include "../observatory/safety/Safety.h"
 #include "../pages/htmlHeaders.h"
-#include "../libApp/weatherSensor/WeatherSensor.h"
+#include "../lib/environment/Environment.h"
+using onstep::environment::Metric;
+using onstep::environment::Slot;
+using onstep::environment::environment;
 
 void alpacaSetup() {
   char temp[256] = "";
@@ -25,8 +28,10 @@ void alpacaSetup() {
   apc.sendContent(F(")<br/>ASCOM ALPACA Setup</big><br/><br/>\r\n"));
 
   apc.sendContent(F("Device:<br/>\r\n"));
-  #if defined(WEATHER_PRESENT)
+  #if defined(WEATHER_PRESENT) || STAT_MAINS_SENSE != OFF
     apc.sendContent(F("&nbsp;&nbsp;<a href=\"/setup/v1/safetymonitor/0/setup\">SafetyMonitor</a>\r\n"));
+  #endif
+  #if defined(WEATHER_PRESENT)
     apc.sendContent(F("&nbsp;&nbsp;<a href=\"/setup/v1/observingconditions/0/setup\">Observing Conditions</a>\r\n"));
   #endif
   #if defined(LIGHT_PRESENT) || defined(POWER_PRESENT)
@@ -40,7 +45,7 @@ void alpacaSetup() {
   apc.sendContent("");
 }
 
-#if defined(WEATHER_PRESENT)
+#if defined(WEATHER_PRESENT) || STAT_MAINS_SENSE != OFF
   void alpacaSetupSafetyMonitor() {
     char temp[256] = "";
 
@@ -62,7 +67,9 @@ void alpacaSetup() {
     apc.sendContent(F("</body></html>\r\n"));
     apc.sendContent("");
   }
+#endif
 
+#if defined(WEATHER_PRESENT)
   void alpacaSetupObservingConditions() {
     char temp[256] = "";
 
@@ -78,17 +85,17 @@ void alpacaSetup() {
 
     apc.sendContent(F("Device:<br/>\r\n"));
 
-    sprintf(temp, "&nbsp;&nbsp;Humidity: %s%s<br/>\r\n", weatherSensor.humidityName(), isnan(weatherSensor.humidity()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Humidity: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::Humidity), isnan(environment.getHumidity()) ? " (inactive)" : "");
     apc.sendContent(temp);
-    sprintf(temp, "&nbsp;&nbsp;Pressure: %s%s<br/>\r\n", weatherSensor.pressureName(), isnan(weatherSensor.pressure()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Pressure: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::Pressure), isnan(environment.getPressure()) ? " (inactive)" : "");
     apc.sendContent(temp);
-    sprintf(temp, "&nbsp;&nbsp;Sky Quality: %s%s<br/>\r\n", weatherSensor.skyQualityName(), isnan(weatherSensor.skyQuality()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Sky Quality: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::SkyQuality), isnan(environment.getSkyQuality()) ? " (inactive)" : "");
     apc.sendContent(temp);
-    sprintf(temp, "&nbsp;&nbsp;Sky Temperature: %s%s<br/>\r\n", weatherSensor.skyTemperatureName(), isnan(weatherSensor.skyTemperature()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Sky Temperature: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::SkyTemperature), isnan(environment.getSkyTemperature()) ? " (inactive)" : "");
     apc.sendContent(temp);
-    sprintf(temp, "&nbsp;&nbsp;Temperature: %s%s<br/>\r\n", weatherSensor.temperatureName(), isnan(weatherSensor.temperature()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Temperature: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::Temperature), isnan(environment.getTemperature()) ? " (inactive)" : "");
     apc.sendContent(temp);
-    sprintf(temp, "&nbsp;&nbsp;Wind Speed: %s%s<br/>\r\n", weatherSensor.windspeedName(), isnan(weatherSensor.windspeed()) ? " (inactive)" : "");
+    sprintf(temp, "&nbsp;&nbsp;Wind Speed: %s%s<br/>\r\n", environment.sourceName(Slot::Outdoor, Metric::WindSpeed), isnan(environment.getWindSpeed()) ? " (inactive)" : "");
     apc.sendContent(temp);
 
     apc.sendContent(F("<br/>&nbsp;&nbsp;No setup supported.<br/>\r\n"));
@@ -203,21 +210,19 @@ void alpacaSetup() {
 
     apc.sendContent(F("Device:<br/>\r\n"));
 
-    #if POWER_DEVICE1_RELAY != OFF
-      #ifdef ROOF_PRESENT
-        apc.sendContent(F("&nbsp;&nbsp;Roof/Dome Shutter: Present<br/>\r\n"));
+    #ifdef ROOF_PRESENT
+      apc.sendContent(F("&nbsp;&nbsp;Roof/Dome Shutter: Present<br/>\r\n"));
+    #else
+      apc.sendContent(F("&nbsp;&nbsp;Roof/Dome Shutter: Not Present<br/>\r\n"));
+    #endif
+    #ifdef DOME_PRESENT
+      #if AXIS2_DRIVER_MODEL != OFF
+        apc.sendContent(F("&nbsp;&nbsp;Dome Azimuth and Altitude control: Present<br/>\r\n"));
       #else
-        apc.sendContent(F("&nbsp;&nbsp;Roof/Dome Shutter: Not Present<br/>\r\n"));
+        apc.sendContent(F("&nbsp;&nbsp;Dome Azimuth control: Present<br/>\r\n"));
       #endif
-      #ifdef DOME_PRESENT
-        #if AXIS2_DRIVER_MODEL != OFF
-          apc.sendContent(F("&nbsp;&nbsp;Dome Azimuth and Altitude control: Present<br/>\r\n"));
-        #else
-          apc.sendContent(F("&nbsp;&nbsp;Dome Azimuth control: Present<br/>\r\n"));
-        #endif
-      #else
-        apc.sendContent(F("&nbsp;&nbsp;Dome: Not Present<br/>\r\n"));
-      #endif
+    #else
+      apc.sendContent(F("&nbsp;&nbsp;Dome: Not Present<br/>\r\n"));
     #endif
 
     apc.sendContent(F("<br/>&nbsp;&nbsp;No setup supported.<br/>\r\n"));

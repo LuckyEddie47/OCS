@@ -7,14 +7,15 @@
 #include "../../lib/tasks/OnTask.h"
 #include "../../lib/sense/Sense.h"
 
-#include "../../libApp/weatherSensor/WeatherSensor.h"
+#include "../../lib/environment/Environment.h"
+using onstep::environment::environment;
 
 #include "../weather/Weather.h"
 #include "../roof/Roof.h"
 
 void safetyWrapper() { safety.poll(); }
 
-bool validTime() { return (now() < 315360000); }
+bool validTime() { return timeStatus() != timeNotSet; }
 
 void Safety::init() {
   // start polling task
@@ -22,9 +23,12 @@ void Safety::init() {
   if (tasks.add(1000, 0, true, 3, safetyWrapper, "Safety")) { VLF("success"); } else { VLF("FAILED!"); }
 }
 
-bool Safety::isSafe() {
+bool Safety::isSafe() const {
+  return safe;
+}
+
+void Safety::update() {
   bool safe = true;
-  int safetyDeviceCount = 0;
 
   #if STAT_MAINS_SENSE != OFF
     // check for mains power out
@@ -41,21 +45,19 @@ bool Safety::isSafe() {
 
     #if WEATHER_RAIN == ON
       // check for invalid or wet (1=Wet, 2=Warn, 3=Dry)
-      f = weatherSensor.rain();
+      f = environment.getRain();
       if (isnan(f) || f < 2.0F) safe = false;
-      safetyDeviceCount++;
     #endif
     
     #if WEATHER_CLOUD_CVR == ON
       // check for invalid or above WEATHER_SAFE_THRESHOLD
       f = weather.getAvgSkyDiffTemp();
       if (isnan(f) || f < -200 || f > WEATHER_SAFE_THRESHOLD) safe = false;
-      safetyDeviceCount++;
     #endif
     
     #if WEATHER_WIND_SPD == ON
       // check for invalid or wind speed too high
-      f = weatherSensor.windspeed();
+      f = environment.getWindSpeed();
       if (isnan(f) || f < 0 || f > WEATHER_WIND_SPD_THRESHOLD) safe = false;
 
       #if WEATHER_WIND_ACCUMULATE > 0
@@ -65,15 +67,15 @@ bool Safety::isSafe() {
         if (wa < 0) wa = 0;
         if (wa > 0) safe = false;
       #endif
-
-      safetyDeviceCount++;
     #endif
   #endif
 
-  if (safetyDeviceCount == 0) return false; else return safe;
+  this->safe = safe;
 }
 
 void Safety::poll() {
+  update();
+
   #ifdef ROOF_PRESENT
     // auto close the roof at 8am if requested
     if (roofAutoClose && validTime()) {

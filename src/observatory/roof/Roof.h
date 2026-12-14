@@ -31,7 +31,8 @@ typedef enum RoofError {
   RERR_OPEN_EXCEPT_OPENED,
   RERR_OPEN_LOCATION_UNKNOWN,
   RERR_OPEN_EXCEPT_IN_MOTION,
-  RERR_CLOSE_EXCEPT_MOUNT_NOT_PARKED
+  RERR_CLOSE_EXCEPT_MOUNT_NOT_PARKED,
+  RERR_OPEN_UNSAFE
 } RoofError;
 
 typedef enum RoofState {RS_IDLE, RS_OPENING, RS_CLOSING} RoofState;
@@ -145,13 +146,26 @@ class Roof {
     volatile bool maxPower = false;
     volatile int currentPower = 0;
 
+    // Finish momentary button presses and their release delay without blocking.
+    bool stopPending = false;
+    bool stopWaitingForPulse = false;
+    unsigned long stopDelayStart = 0;
+
     // roof timing and travel
     const long timeAvg = (long)(ROOF_TIME_AVG)*1000L;
     const long timeErrorLimit = (long)(ROOF_TIME_TOL)*1000L;
     long lastSecondsOfTravel, timeLeftToOpenAtStart, timeLeftToCloseAtStart;
     long travel = 0;
     unsigned long openStartTime, closeStartTime;
-    int waitingForPark = 0; // counter for waiting period
+    bool waitingForPark = false;
+    #if ROOF_MOUNT_PARK_BEFORE_CLOSE == ON
+      uint8_t parkCheckTask = 0;
+      unsigned long parkWaitStart = 0;
+    #endif
+    #if SERIAL_ONSTEP != OFF
+      bool mountStatusFailed = false;
+      unsigned long mountStatusFailTime = 0;
+    #endif
 };
 
 extern Roof roof;

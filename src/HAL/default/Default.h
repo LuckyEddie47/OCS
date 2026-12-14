@@ -39,10 +39,7 @@
 #endif
 
 // Non-volatile storage ----------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_EEPROM
-#endif
+// No known onboard storage; NvSelect.h falls back to a ZS-042 AT24C32.
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -50,10 +47,6 @@
 
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
-#define HAL_INIT() { ; }
 
 //---------------------------------------------------------------------------------------------------
 // Misc. includes to support this processor's operation
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))

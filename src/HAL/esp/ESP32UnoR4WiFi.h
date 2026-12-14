@@ -32,11 +32,8 @@
 #endif
 
 // Non-volatile storage ----------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #define E2END 2047
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_EEPROM
-#endif
+#define HAL_NV_DRIVER_DEFAULT NV_EEPROM
+#define HAL_NV_E2END_DEFAULT 2047
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -44,7 +41,13 @@
 
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
-#define HAL_INIT() { ; }
 
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))
+#define HAL_INIT() { \
+  HAL_FAST_TICKS_INIT(); \
+}
+
+// MCU reset
+#define HAL_RESET() ESP.restart()
+
+//---------------------------------------------------------------------------------------------------
+// Misc. includes to support this processor's operation

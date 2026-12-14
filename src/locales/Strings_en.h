@@ -103,6 +103,7 @@
 #define L_ROOF_ERR19 "Error: Open location unknown"
 #define L_ROOF_ERR20 "Error: Open already in motion"
 #define L_ROOF_ERR21 "Error: Close mount not parked"
+#define L_ROOF_ERR22 "Error: Open while unsafe"
 
 // roof/shutter and dome
 
@@ -119,6 +120,9 @@
 #define L_UNKNOWN "Unknown"
 #define L_PARKED "Parked"
 #define L_PARKING "Parking"
+#define L_PARK_FAILED "Park failed"
+#define L_HOME_FAILED "Home failed"
+#define L_INIT_FAILED "Failed initialization!"
 #define L_SLEWING "Slewing"
 // --------------------------------------------------
 

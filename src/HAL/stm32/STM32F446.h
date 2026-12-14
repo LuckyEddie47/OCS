@@ -20,6 +20,17 @@
   #define ANALOG_WRITE_RANGE 255
 #endif
 
+// STM32 Arduino cores (F4 + H7):
+// assume global resolution functions exist; per-pin freq/res is not generic.
+#define HAL_HAS_GLOBAL_PWM_RESOLUTION 1
+#define HAL_HAS_GLOBAL_ADC_RESOLUTION 1
+
+#define HAL_PWM_BITS_MAX 16
+
+// F4 ADC is 12-bit; H7 can be higher, but core support varies.
+// Default to 12 and let advanced HAL override to 16 for known-good H7 setup.
+#define HAL_ADC_BITS_MAX 12
+
 // Lower limit (fastest) step rate in uS for this platform (in SQW mode) and width of step pulse
 #define HAL_FAST_PROCESSOR
 #define HAL_MAXRATE_LOWER_LIMIT 14   // assumes optimization set to Fastest (-O3)
@@ -42,19 +53,7 @@
 
 // Non-volatile storage ------------------------------------------------------------------------------
 #undef E2END
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #if PINMAP == FYSETC_S6_2
-    // The FYSETC S6 v2 has a 4096 byte EEPROM built-in
-    #define NV_DRIVER NV_2432
-  #elif PINMAP == FYSETC_S6
-    // The FYSETC S6 has a 2048 byte EEPROM built-in
-    #define NV_DRIVER NV_2416
-  #else
-    // Fallback to the EEPROM present on an ZS-042 module
-    #define NV_DRIVER NV_AT24C32
-  #endif
-#endif
+// External EEPROM defaults are selected by the pinmap or NvSelect.h fallback.
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -63,7 +62,6 @@
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
 #define HAL_INIT() { \
-  analogWriteResolution((int)log2(ANALOG_WRITE_RANGE + 1)); \
 }
 
 //---------------------------------------------------------------------------------------------------
@@ -74,9 +72,3 @@
 
 // MCU reset
 #define HAL_RESET() NVIC_SystemReset()
-
-// a really short fixed delay (none needed)
-#define HAL_DELAY_25NS()
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))

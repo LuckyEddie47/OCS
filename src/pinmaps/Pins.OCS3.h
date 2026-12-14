@@ -2,23 +2,25 @@
 // Pin map for OCS hardware version 3 using the Teensy3.5, 3.6, or 4.1
 #pragma once
 
+// Intended NV_DEFAULT storage: NV_EEPROM (Teensy core EEPROM).
+
 #if defined(ARDUINO_TEENSY41) || defined(__MK66FX1M0__) || defined(__MK64FX512__)
 
 #define OPERATIONAL_MODE        ETHERNET_W5500
 
 // Serial ports (see Pins.defaults.h for SERIAL_A)
 // Serial1: RX1 Pin 0, TX1 Pin 1
-// Serial2: RX2 Pin 7, TX2 Pin 8 (Teensy3.5/3.6)
-// Serial3: RX3 Pin 7, TX3 Pin 8 (Teensy4.1)
+// Serial2: RX2 Pin 7, TX2 Pin 8 (Teensy4.1)
+// Serial3: RX3 Pin 7, TX3 Pin 8 (Teensy3.5/3.6)
 
 #if SERIAL_B_BAUD_DEFAULT != OFF
   #define SERIAL_B              Serial1
 #endif
 #if SERIAL_C_BAUD_DEFAULT != OFF
   #if defined(ARDUINO_TEENSY41)
-    #define SERIAL_C            Serial3
-  #else
     #define SERIAL_C            Serial2
+  #else
+    #define SERIAL_C            Serial3
   #endif
 #endif
 #if defined(USB_DUAL_SERIAL) || defined(USB_TRIPLE_SERIAL)

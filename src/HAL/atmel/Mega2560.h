@@ -42,16 +42,14 @@
 #endif
 
 // Non-volatile storage ----------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_EEPROM
-#endif
+#define HAL_NV_DRIVER_DEFAULT NV_EEPROM
 
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
 
 #define HAL_INIT() { \
   analogReference(DEFAULT); \
+  HAL_FAST_TICKS_INIT(); \
 }
 
 #define HAL_RESET() mega2560restart();
@@ -65,6 +63,3 @@
 // Misc. includes to support this processor's operation
 
 #define strtof strtod // there is no strtof defined for the AVR platform
-
-// stand-in for delayNanoseconds()
-#define delayNanoseconds(ns) delayMicroseconds(ceilf(ns/1000.0F))

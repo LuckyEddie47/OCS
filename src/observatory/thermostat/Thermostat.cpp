@@ -8,7 +8,9 @@
 #include "../../lib/tasks/OnTask.h"
 #include "../../lib/nv/Nv.h"
 
-#include "../../libApp/thermostatSensor/ThermostatSensor.h"
+#include "../../lib/environment/Environment.h"
+using onstep::environment::environment;
+
 #include "../../libApp/relay/Relay.h"
 
 #include "../roof/Roof.h"
@@ -17,7 +19,9 @@ void thermostatWrapper() { thermostat.poll(); }
 
 // this gets called once on startup to initialize any thermostat sensors
 void Thermostat::init() {
-  thermostatSensor.init();
+  if (!nv().kv().getOrInit("HEAT_SETPOINT", heatSetpoint)) { DLF("WRN: Nv, init failed for HEAT_SETPOINT"); }
+  if (!nv().kv().getOrInit("COOL_SETPOINT", coolSetpoint)) { DLF("WRN: Nv, init failed for COOL_SETPOINT"); }
+  if (!nv().kv().getOrInit("HUMIDITY_SETPOINT", humiditySetpoint)) { DLF("WRN: Nv, init failed for HUMIDITY_SETPOINT"); }
 
   // start polling task
   VF("MSG: Thermostat, start monitor task (rate 5 min priority 7)... ");
@@ -27,10 +31,10 @@ void Thermostat::init() {
 // control temperature & humidity in observatory, call once every 5 minutes
 void Thermostat::poll() {
   t2 = t1;
-  t1 = thermostatSensor.temperature();
+  t1 = environment.getThermostatTemperature();
   if (isnan(t2)) t2 = t1;
   averageTemperature = (t1 + t2)/2.0; // average last two readings
-  humidity = thermostatSensor.humidity();
+  humidity = environment.getThermostatHumidity();
 
   #if HEAT_RELAY != OFF
     if (!isnan(averageTemperature) && averageTemperature < getHeatSetpoint() && getHeatSetpoint() != 0
@@ -57,50 +61,63 @@ void Thermostat::poll() {
   #endif
 
   #if HUMIDITY_RELAY != OFF
-    if (!isnan(humidity) && (humidity > getHumiditySetpoint()) && getHumiditySetpoint() != 0
+    float setpoint = getHumiditySetpoint();
+    if (!isfinite(humidity) || !isfinite(setpoint) || setpoint == 0
       #if HUMIDITY_WITH_ROOF_OPEN != ON && ROOF != OFF
-        && roof.isClosed()
+        || !roof.isClosed()
       #endif
       ) {
-      relay.on(HUMIDITY_RELAY);
-    } else if (!isnan(humidity) && (humidity < (getHumiditySetpoint() - 5))) {
       relay.off(HUMIDITY_RELAY);
-    } else {
+    } else if (humidity > setpoint) {
+      relay.on(HUMIDITY_RELAY);
+    } else if (humidity < setpoint - 5) {
       relay.off(HUMIDITY_RELAY);
     }
   #endif
 }
 
 void Thermostat::setHeatSetpoint(float value) {
-  nv.write(NV_HEAT_SETPOINT, (float)value);
+  heatSetpoint = value;
+  #if HEAT_RELAY != OFF
+    if (heatSetpoint == 0.0F) relay.off(HEAT_RELAY);
+  #endif
+  nv().kv().put("HEAT_SETPOINT", heatSetpoint);
 }
 
 float Thermostat::getHeatSetpoint() {
-  return nv.readF(NV_HEAT_SETPOINT);
+  return heatSetpoint;
 }
 
 void Thermostat::setCoolSetpoint(float value) {
-  nv.write(NV_COOL_SETPOINT, (float)value);
+  coolSetpoint = value;
+  #if COOL_RELAY != OFF
+    if (coolSetpoint == 0.0F) relay.off(COOL_RELAY);
+  #endif
+  nv().kv().put("COOL_SETPOINT", coolSetpoint);
 }
 
 float Thermostat::getCoolSetpoint() {
-  return nv.readF(NV_COOL_SETPOINT);
+  return coolSetpoint;
 }
 
 float Thermostat::getTemperature() {
-  return t1;
+  return environment.getThermostatTemperature();
 }
 
 float Thermostat::getHumidity() {
-  return thermostatSensor.humidity();
+  return environment.getThermostatHumidity();
 }
 
 void Thermostat::setHumiditySetpoint(float value) {
-  nv.write(NV_HUMIDITY_SETPOINT, (float)value);
+  humiditySetpoint = value;
+  #if HUMIDITY_RELAY != OFF
+    if (humiditySetpoint == 0.0F) relay.off(HUMIDITY_RELAY);
+  #endif
+  nv().kv().put("HUMIDITY_SETPOINT", humiditySetpoint);
 }
 
 float Thermostat::getHumiditySetpoint() {
-  return nv.readF(NV_HUMIDITY_SETPOINT);
+  return humiditySetpoint;
 }
 
 Thermostat thermostat;

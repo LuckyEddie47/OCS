@@ -10,6 +10,7 @@
 #include "../../lib/sense/Sense.h"
 
 #include "../../libApp/relay/Relay.h"
+#include "../safety/Safety.h"
 
 void roofWrapper() { roof.poll(); }
 
@@ -32,11 +33,20 @@ bool Roof::open() {
     return false;
   }
 
-  if (state != RS_IDLE || relay.isOn(ROOF_MOTOR_OPEN_RELAY) || relay.isOn(ROOF_MOTOR_CLOSE_RELAY) || relay.isOn(ROOF_MOTOR_STOP_RELAY)) {
+  if (stopPending || state != RS_IDLE || relay.isOn(ROOF_MOTOR_OPEN_RELAY) || relay.isOn(ROOF_MOTOR_CLOSE_RELAY) || relay.isOn(ROOF_MOTOR_STOP_RELAY)) {
     VLF("MSG: Roof/shutter open, aborted already in motion");
     lastError = RERR_OPEN_EXCEPT_IN_MOTION;
     return false;
   }
+
+  #if ROOF_AUTOCLOSE_SAFETY == ON
+    // Safety closing remains active even with the roof recovery override enabled.
+    if (!safety.isSafe()) {
+      VLF("MSG: Roof/shutter open, aborted unsafe conditions");
+      lastError = RERR_OPEN_UNSAFE;
+      return false;
+    }
+  #endif
 
   // Handle case of Garage door opener where we're not sure which way it'll move
   if (!safetyOverride && ROOF_SINGLE_OPEN_CLOSE_RELAY == ON && !sense.isOn(ROOF_LIMIT_OPENED_SENSE) && !sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
@@ -48,15 +58,17 @@ bool Roof::open() {
   // Figure out where the roof is right now best as we can tell...
   // Check for limit switch and reset times
   if (sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)timeAvg);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)0);
   }
   if (sense.isOn(ROOF_LIMIT_OPENED_SENSE)) {
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)0);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)timeAvg);
   }
-  timeLeftToOpenAtStart = nv.readL(NV_ROOF_TIME_TO_OPEN);
-  timeLeftToCloseAtStart = nv.readL(NV_ROOF_TIME_TO_CLOSE);
+  timeLeftToOpenAtStart = 0;
+  timeLeftToCloseAtStart = 0;
+  if (!nv().kv().getOrInit("ROOF_TIME_TO_OPEN", timeLeftToOpenAtStart)) { DLF("WRN: Nv, init failed for ROOF_TIME_TO_OPEN"); }
+  if (!nv().kv().getOrInit("ROOF_TIME_TO_CLOSE", timeLeftToCloseAtStart)) { DLF("WRN: Nv, init failed for ROOF_TIME_TO_CLOSE"); }
 
   // Check for validity of roof position timers before starting (they need to be within +/- 2 seconds)
   if (!safetyOverride && (abs((timeLeftToOpenAtStart + timeLeftToCloseAtStart) - timeAvg) > 2000)) {
@@ -108,6 +120,11 @@ bool Roof::open() {
 
 // Start closing the roof, returns true if successful or false otherwise
 bool Roof::close() {
+  if (stopPending) {
+    lastError = RERR_CLOSE_EXCEPT_IN_MOTION;
+    return false;
+  }
+
   // Check to see if the roof is already closed
   if (sense.isOn(ROOF_LIMIT_CLOSED_SENSE) && !sense.isOn(ROOF_LIMIT_OPENED_SENSE)) {
     VLF("MSG: Roof/shutter close, aborted already closed");
@@ -115,28 +132,39 @@ bool Roof::close() {
     return false;
   }
 
-  #if ROOF_MOUNT_PARK_BEFORE_CLOSE == ON
-    // If mount must be parked for roof to close, issue a park signal and start park timer
-    if (!safetyOverride && !safeToMove() && !waitingForPark) {
-      VF("MSG: Start park monitor task (rate 1000ms priority 7)... ");
-      if (tasks.add(1000, 0, true, 7, parkCheckWrapper, "pkPoll")) { VLF("success"); waitingForPark++; } else { VLF("FAILED!"); }
-      parkMount();
-      return true;
-    }
-  #endif
-  
-  // Park request has been issued, waiting for interlock to clear or timeout error
-  if (waitingForPark) {
-    return true;
-  }
-
-  // Check to see if the roof is already in motion
+  // Reject motion before requesting mount parking.
   if (state != RS_IDLE || relay.isOn(ROOF_MOTOR_OPEN_RELAY) || relay.isOn(ROOF_MOTOR_CLOSE_RELAY) || relay.isOn(ROOF_MOTOR_STOP_RELAY)) {
     VLF("MSG: Roof/shutter close, aborted already in motion");
     lastError = RERR_CLOSE_EXCEPT_IN_MOTION;
     return false;
   }
 
+  // The park monitor owns status checks while a close is pending.
+  if (waitingForPark) return true;
+
+  #if ROOF_MOUNT_PARK_BEFORE_CLOSE == ON
+    // If mount must be parked for roof to close, issue a park signal and start park timer
+    if (!safetyOverride && !safeToMove()) {
+      VF("MSG: Start park monitor task (rate 1000ms priority 7)... ");
+      parkCheckTask = tasks.add(1000, 0, true, 7, parkCheckWrapper, "pkPoll");
+      if (!parkCheckTask) {
+        VLF("FAILED!");
+        lastError = RERR_CLOSE_EXCEPT_MOUNT_NOT_PARKED;
+        return false;
+      }
+      VLF("success");
+      waitingForPark = true;
+      parkWaitStart = millis();
+      lastError = RERR_NONE;
+      if (!parkMount()) {
+        // Another client may already be parking the mount. Only the interlock
+        // and mount status can authorize closing, regardless of this reply.
+        VLF("WRN: Mount park request unsuccessful, waiting for park confirmation");
+      }
+      return true;
+    }
+  #endif
+  
   // Handle case of Garage door opener where we're not sure which way it'll move
   if (!safetyOverride && ROOF_SINGLE_OPEN_CLOSE_RELAY == ON && !sense.isOn(ROOF_LIMIT_OPENED_SENSE) && !sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
     VLF("MSG: Roof/shutter close, aborted motion direction unknown");
@@ -147,15 +175,17 @@ bool Roof::close() {
   // Figure out where the roof is right now best as we can tell...
   // Check for limit switch and reset times
   if (sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)timeAvg);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)0);
   }
   if (sense.isOn(ROOF_LIMIT_OPENED_SENSE)) {
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)0);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)timeAvg);
   }
-  timeLeftToOpenAtStart = nv.readL(NV_ROOF_TIME_TO_OPEN);
-  timeLeftToCloseAtStart = nv.readL(NV_ROOF_TIME_TO_CLOSE);
+  timeLeftToOpenAtStart = 0;
+  timeLeftToCloseAtStart = 0;
+  if (!nv().kv().getOrInit("ROOF_TIME_TO_OPEN", timeLeftToOpenAtStart)) { DLF("WRN: Nv, init failed for ROOF_TIME_TO_OPEN"); }
+  if (!nv().kv().getOrInit("ROOF_TIME_TO_CLOSE", timeLeftToCloseAtStart)) { DLF("WRN: Nv, init failed for ROOF_TIME_TO_CLOSE"); }
 
   // Check for validity of roof position timers before starting (they need to be within +/- 2 seconds)
   if (!safetyOverride && abs((timeLeftToOpenAtStart + timeLeftToCloseAtStart) - timeAvg) > 2000) {
@@ -214,22 +244,23 @@ void Roof::stop() {
   // Set the state to idle
   state = RS_IDLE;
 
-  // Wait for any momentary relay to finish press
-  bool wasActive = false;
-  while (relay.isOnDelayedOff(ROOF_MOTOR_OPEN_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_CLOSE_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_STOP_RELAY)) {
-    wasActive = true;
-    delay(100);
-  }
-  if (wasActive) delay(ROOF_INTERLOCK_POST_MOVE_TIME*1000);
+  #if ROOF_MOTOR_RELAY_MOMENTARY == ON
+    // Let polling finish an active button press before sending Stop.
+    if (stopPending || relay.isOnDelayedOff(ROOF_MOTOR_OPEN_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_CLOSE_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_STOP_RELAY)) {
+      if (!stopPending) {
+        stopPending = true;
+        stopWaitingForPulse = true;
+      }
+    } else
+  #endif
+  {
+    // Direct motor control always releases the direction relays immediately.
+    relay.off(ROOF_MOTOR_OPEN_RELAY);
+    relay.off(ROOF_MOTOR_CLOSE_RELAY);
 
-  // Stop any DC motor
-  relay.off(ROOF_MOTOR_OPEN_RELAY);
-  relay.off(ROOF_MOTOR_CLOSE_RELAY);
-
-  // And press the stop button if this roof has one
-  if (ROOF_MOTOR_RELAY_MOMENTARY == ON && ROOF_MOTOR_STOP_RELAY != OFF) {
-    // make sure any button press is finished before pressing again
-    relay.onDelayedOff(ROOF_MOTOR_STOP_RELAY, ROOF_MOTOR_PRESS_TIME);
+    if (ROOF_MOTOR_RELAY_MOMENTARY == ON && ROOF_MOTOR_STOP_RELAY != OFF) {
+      relay.onDelayedOff(ROOF_MOTOR_STOP_RELAY, ROOF_MOTOR_PRESS_TIME);
+    }
   }
 
   #if ROOF_MOUNT_PARK_BEFORE_CLOSE == ON
@@ -301,6 +332,7 @@ const char roofErrorMessage18[] PROGMEM = L_ROOF_ERR18;
 const char roofErrorMessage19[] PROGMEM = L_ROOF_ERR19;
 const char roofErrorMessage20[] PROGMEM = L_ROOF_ERR20;
 const char roofErrorMessage21[] PROGMEM = L_ROOF_ERR21;
+const char roofErrorMessage22[] PROGMEM = L_ROOF_ERR22;
 
 // returns an error description string if an error has occured, "" if no error
 const char * Roof::getLastError() {
@@ -327,7 +359,7 @@ const char * Roof::getLastError() {
   }
 
   switch (err) {
-    case 0: strcpy(errorMessage, ""); break;
+    case 0: sstrcpy(errorMessage, ""); break;
     case 1: strcpy_P(errorMessage, roofErrorMessage1); break;
     case 2: strcpy_P(errorMessage, roofErrorMessage2); break;
     case 3: strcpy_P(errorMessage, roofErrorMessage3); break;
@@ -349,6 +381,7 @@ const char * Roof::getLastError() {
     case 19: strcpy_P(errorMessage, roofErrorMessage19); break;
     case 20: strcpy_P(errorMessage, roofErrorMessage20); break;
     case 21: strcpy_P(errorMessage, roofErrorMessage21); break;
+    case RERR_OPEN_UNSAFE: strcpy_P(errorMessage, roofErrorMessage22); break;
   }
 
   return errorMessage;
@@ -428,12 +461,12 @@ void Roof::continueOpening() {
   long secondsOfTravel = round(msOfTravel/5000)*5000;
   if (lastSecondsOfTravel != secondsOfTravel) {
     lastSecondsOfTravel = secondsOfTravel;
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)timeLeftToOpenNow);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)timeLeftToCloseNow);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)timeLeftToOpenNow);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)timeLeftToCloseNow);
   }
 
   // Or a stuck limit switch
-  if (!safetyOverride && (timeAvg - timeLeftToOpenNow) > ROOF_LIMIT_SENSE_FAIL_TIME*1000 && sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
+  if (!safetyOverride && (timeAvg - timeLeftToOpenNow) > ROOF_LIMIT_SENSE_FAIL_TIME*1000L && sense.isOn(ROOF_LIMIT_CLOSED_SENSE)) {
     // Set the error in the status register, the user can resume the opening operation by checking for any malfunction then using the safety override if required
     fault.openLimitSW = true;
     // Go idle (assume the roof is still moving where we can't cut the power)
@@ -456,6 +489,13 @@ void Roof::continueOpening() {
     state = RS_IDLE;
   }
 
+  #if ROOF_MOTOR_RELAY_MOMENTARY == ON && ROOF_MOTOR_STOP_RELAY != OFF && ROOF_POWER_RELAY == OFF
+    if (state == RS_IDLE && (fault.openLimitSW || fault.openInterlock || fault.openOverTime)) {
+      stop();
+      return;
+    }
+  #endif
+
   // Calculate a percentage of roof travel
   travel = ((float)(timeAvg - (timeLeftToOpenAtStart - msOfTravel))/(float)timeAvg)*100;
 
@@ -464,8 +504,8 @@ void Roof::continueOpening() {
     // wait for a bit before powering off the roof drive (for automatic opener that stops itself)
     if (ROOF_MOTOR_RELAY_MOMENTARY == ON) tasks.yield(ROOF_INTERLOCK_POST_MOVE_TIME*1000);
     // reset position timers
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)0);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)timeAvg);
     // Go idle
     state = RS_IDLE;
   }
@@ -507,12 +547,12 @@ void Roof::continueClosing() {
   long secondsOfTravel = round(msOfTravel/5000)*5000;
   if (lastSecondsOfTravel != secondsOfTravel) {
     lastSecondsOfTravel = secondsOfTravel;
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)timeLeftToOpenNow);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)timeLeftToCloseNow);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)timeLeftToOpenNow);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)timeLeftToCloseNow);
   }
 
   // On a stuck limit switch
-  if (!safetyOverride && (timeAvg-timeLeftToCloseNow) > ROOF_LIMIT_SENSE_FAIL_TIME*1000 && sense.isOn(ROOF_LIMIT_OPENED_SENSE)) {
+  if (!safetyOverride && (timeAvg-timeLeftToCloseNow) > ROOF_LIMIT_SENSE_FAIL_TIME*1000L && sense.isOn(ROOF_LIMIT_OPENED_SENSE)) {
     // Set the error in the status register, the user can resume the closing operation by checking for any malfunction then using the safety override if required
     fault.closeLimitSW = true;
     // Go idle (assume the roof is still moving where we can't cut the power)
@@ -535,6 +575,13 @@ void Roof::continueClosing() {
     state = RS_IDLE;
   }
 
+  #if ROOF_MOTOR_RELAY_MOMENTARY == ON && ROOF_MOTOR_STOP_RELAY != OFF && ROOF_POWER_RELAY == OFF
+    if (state == RS_IDLE && (fault.closeLimitSW || fault.closeInterlock || fault.closeOverTime)) {
+      stop();
+      return;
+    }
+  #endif
+
   // Calculate a percentage of roof travel
   travel = ((float)(timeAvg - (timeLeftToCloseAtStart - msOfTravel))/(float)timeAvg)*100;
 
@@ -543,8 +590,8 @@ void Roof::continueClosing() {
     // wait for a bit before powering off the roof drive (for automatic opener that stops itself)
     if (ROOF_MOTOR_RELAY_MOMENTARY == ON) tasks.yield(ROOF_INTERLOCK_POST_MOVE_TIME*1000);
     // reset position timers
-    nv.write(NV_ROOF_TIME_TO_OPEN, (int32_t)timeAvg);
-    nv.write(NV_ROOF_TIME_TO_CLOSE, (int32_t)0);
+    nv().kv().put("ROOF_TIME_TO_OPEN", (int32_t)timeAvg);
+    nv().kv().put("ROOF_TIME_TO_CLOSE", (int32_t)0);
     // Go idle
     state = RS_IDLE;
   }
@@ -565,28 +612,28 @@ void Roof::continueClosing() {
 #if ROOF_MOUNT_PARK_BEFORE_CLOSE == ON
   // cancel a waiting for park sequence
   void Roof::stopWaitingForPark() {
-    uint8_t handle = tasks.getHandleByName("pkPoll");
-    if (handle) {
-      tasks.setDurationComplete(handle);
+    if (parkCheckTask) {
+      tasks.setDurationComplete(parkCheckTask);
+      parkCheckTask = 0;
       VLF("MSG: Stopped park monitor task");
     }
     #if ROOF_MOUNT_PARK_RELAY != OFF
       relay.off(ROOF_MOUNT_PARK_RELAY);
     #endif
-    waitingForPark = 0;
+    waitingForPark = false;
   }
 
   // called repeatedly to check if the mount is parked to trigger roof close
   void Roof::parkCheckPoll() {
+    if (!waitingForPark) return;
+    if ((unsigned long)(millis() - parkWaitStart) >= ROOF_MOUNT_PARK_TIMEOUT*1000UL) {
+      lastError = RERR_CLOSE_EXCEPT_MOUNT_NOT_PARKED;
+      stopWaitingForPark();
+      return;
+    }
     if (safeToMove()) {
       stopWaitingForPark();
       close();
-    } else
-    if (waitingForPark >= ROOF_MOUNT_PARK_TIMEOUT) {
-      lastError = RERR_CLOSE_EXCEPT_MOUNT_NOT_PARKED;
-      stopWaitingForPark();
-    } else {
-      waitingForPark++;
     }
   }
 
@@ -605,25 +652,48 @@ void Roof::continueClosing() {
 
 // checks roof interlock sense and mount park state to determine if it's safe to move the roof
 bool Roof::safeToMove() {
-  bool interlockCheck = true;
-  bool roofCheck = true;
-
   #if ROOF_INTERLOCK_SENSE != OFF
-    interlockCheck = sense.isOn(ROOF_INTERLOCK_SENSE);
+    if (!sense.isOn(ROOF_INTERLOCK_SENSE)) return false;
   #endif
 
+  bool roofCheck = true;
   #if SERIAL_ONSTEP != OFF
+    // Fail closed during a communication outage without blocking every poll.
+    // Never cache permission to move: successful checks always need a fresh reply.
+    if (mountStatusFailed && (unsigned long)(millis() - mountStatusFailTime) < 5000UL) return false;
     char result[80];
     if (mount.commandString(":GU#", result)) {
+      mountStatusFailed = false;
       roofCheck = (strlen(result) > 0 && result[strlen(result) - 1] == '#' && strchr(result, 'P'));
-    } else roofCheck = false;
+    } else {
+      mountStatusFailed = true;
+      mountStatusFailTime = millis();
+      roofCheck = false;
+    }
   #endif
 
-  return interlockCheck && roofCheck;
+  return roofCheck;
 }
 
 // called repeatedly to control roof movement
 void Roof::poll() {
+  #if ROOF_MOTOR_RELAY_MOMENTARY == ON
+    if (stopPending) {
+      if (relay.isOnDelayedOff(ROOF_MOTOR_OPEN_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_CLOSE_RELAY) || relay.isOnDelayedOff(ROOF_MOTOR_STOP_RELAY)) {
+        stopWaitingForPulse = true;
+        return;
+      }
+      if (stopWaitingForPulse) {
+        stopWaitingForPulse = false;
+        stopDelayStart = millis();
+      }
+      if ((unsigned long)(millis() - stopDelayStart) < (unsigned long)(ROOF_INTERLOCK_POST_MOVE_TIME*1000)) return;
+      stopPending = false;
+      stop();
+      return;
+    }
+  #endif
+
   if (!roof.isMoving()) return;
 
   // Open the roof, keeping track of time limit and sensor status

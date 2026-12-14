@@ -1,5 +1,13 @@
 #pragma once
 
+// Optional Arduino-Pico PIO backend for local step/dir motors.
+#ifndef STEP_DIR_PIO
+#define STEP_DIR_PIO OFF
+#endif
+#ifndef STEP_WAVE_FORM
+#define STEP_WAVE_FORM SQUARE
+#endif
+
 // host name for this microcontroller, by default used for the following if enabled/supported:
 // PRODUCT_DESCRIPTION    the user friendly name for this device, appears on websites etc.
 // HOST_NAME              the name ESP WiFi provides to any DHCP server (Ethernet doesn't support this)
@@ -14,7 +22,7 @@
 #define PRODUCT_DESCRIPTION            HOST_NAME
 #endif
 
-// use the HAL specified default NV driver
+// Use the pinmap default, platform EEPROM/emulation, or ZS-042 AT24C32 fallback.
 #ifndef NV_DRIVER
 #define NV_DRIVER                      NV_DEFAULT
 #endif
@@ -50,12 +58,24 @@
 
 // I2C settings
 #ifndef HAL_WIRE_CLOCK
-#define HAL_WIRE_CLOCK                 20000                      // sensors are typically positioned at a distance so
-#endif                                                            // slower than default 100000 is better
+#define HAL_WIRE_CLOCK                 20000                      // slower clock for distant sensors; some platforms
+#endif                                                            // may not support this slower rate
 
 // network settings
 #ifndef ASCOM_ALPACA_SERVER
 #define ASCOM_ALPACA_SERVER            OFF                        // enables ASCOM Alpaca server on port 10000, requires W5500 Ethernet
+#endif
+#ifndef ALPACA_ID_SAFETY
+#define ALPACA_ID_SAFETY               "4ba587e4-3530-45d6-b057-fb2e639b0be9"
+#endif
+#ifndef ALPACA_ID_WEATHER
+#define ALPACA_ID_WEATHER              "42865d9a-8ea6-4fa7-b371-a90f44481998"
+#endif
+#ifndef ALPACA_ID_SWITCH
+#define ALPACA_ID_SWITCH               "688e6fe6-b754-4791-a462-63c5ab3b747d"
+#endif
+#ifndef ALPACA_ID_DOME
+#define ALPACA_ID_DOME                 "ddcf4d81-9095-4a9e-9e88-15e049473124"
 #endif
 #ifndef CONNECT_CHECK_HOURS
 #define CONNECT_CHECK_HOURS            OFF                        // connection check time
@@ -73,6 +93,15 @@
 // time settings
 #ifndef TIME_LOCATION_SOURCE
 #define TIME_LOCATION_SOURCE           NTP                         // using Network Time Protocol is the default
+#endif
+#ifndef SERIAL_GPS
+#define SERIAL_GPS                     OFF                         // select a dedicated GPS serial port when used
+#endif
+#ifndef SERIAL_GPS_BAUD
+#define SERIAL_GPS_BAUD                9600
+#endif
+#ifndef TIME_LOCATION_PPS_SENSE
+#define TIME_LOCATION_PPS_SENSE        OFF
 #endif
 #ifndef TIME_NTP_IP
 #define TIME_NTP_IP                    {129,6,15,28}               // time-a-g.nist.gov 129,6,15,28; 129,6,15,29; 129,6,15,30; etc.
@@ -124,8 +153,8 @@
 #endif
 
 #if ASCOM_ALPACA_SERVER == OFF
-// optional Arduino Serial class work-alike IP channels 9996 to 9999 as a server (listens to clients)
-// OFF or STANDARD (port 9999), or PERSISTENT (ports 9996 to 9998), or BOTH
+// optional Arduino Serial class work-alike IP command servers (listen to clients)
+// OFF, STANDARD (9999), PERSISTENT (Ethernet: 9998, Wi-Fi: 9996 to 9998), or BOTH
 #define SERIAL_SERVER                  BOTH
 #else
 #define SERIAL_SERVER                  OFF
@@ -135,6 +164,19 @@
 // in milliseconds
 #ifndef WEATHER_SENSOR_SAMPLE_PERIOD
 #define WEATHER_SENSOR_SAMPLE_PERIOD   5000                        // recommended <= 30 seconds
+#endif
+
+#ifndef WEATHER_SENSOR_TIMEOUT
+#define WEATHER_SENSOR_TIMEOUT          120                        // seconds since the last valid sample
+#endif
+
+#ifndef THERMOSTAT_SENSOR_TIMEOUT
+#define THERMOSTAT_SENSOR_TIMEOUT       120                        // seconds since the last valid indoor sample
+#endif
+
+// show peak wind speeds on the wind speed chart (so older Config.h files without it still build)
+#ifndef WEATHER_WIND_PEAKS
+#define WEATHER_WIND_PEAKS             OFF
 #endif
 
 #if DEBUG_CONNECT_CHECK == ON
@@ -309,6 +351,11 @@
   #endif
 #endif
 
+// Eight observatory inputs plus home/min/max inputs for each of two dome axes.
+#ifndef SENSE_MAX
+#define SENSE_MAX                      14
+#endif
+
 // Digital, optionally add: |HYST(n) Where n=0..1023 stability time in ms.
 #ifndef SENSE1_ON_STATE
 #define SENSE1_ON_STATE                LOW
@@ -376,6 +423,9 @@
 #ifndef AXIS1_STEPS_PER_DEGREE
 #define AXIS1_STEPS_PER_DEGREE         64.0
 #endif
+#ifndef AXIS1_COUNTS_PER_DEGREE
+#define AXIS1_COUNTS_PER_DEGREE        AXIS1_STEPS_PER_DEGREE
+#endif
 #ifndef AXIS1_REVERSE
 #define AXIS1_REVERSE                  OFF
 #endif
@@ -429,7 +479,14 @@
 #endif
 #if AXIS1_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS1_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS1_DRIVER_PRESENT
-  #if AXIS1_DRIVER_MODEL >= TMC_DRIVER_FIRST
+  #define AXIS1_STEP_DIR_PRESENT
+  #if AXIS1_DRIVER_MODEL == TMC2240
+    #define TMC2240_PRESENT
+    #define AXIS1_STEP_DIR_TMC2240
+    #ifndef AXIS1_DRIVER_INTPOL
+      #define AXIS1_DRIVER_INTPOL ON
+    #endif
+  #elif AXIS1_DRIVER_MODEL >= TMC_DRIVER_FIRST
     #error "Config.h: TMC Drivers are not supported!"
   #else
     #define AXIS1_STEP_DIR_LEGACY
@@ -472,11 +529,17 @@
   #define AXIS1_PARAMETER5             AXIS1_DRIVER_IGOTO
   #define AXIS1_PARAMETER6             OFF
 #endif
-#if AXIS1_DRIVER_MODEL >= SERVO_DRIVER_FIRST
+#if AXIS1_DRIVER_MODEL == SERVO_PE || AXIS1_DRIVER_MODEL == SERVO_EE
   #define AXIS1_SERVO_PRESENT
 
   #ifndef AXIS1_SERVO_VELOCITY_MAX
-  #define AXIS1_SERVO_VELOCITY_MAX      100                       // max velocity, in % for DC, in steps/s for SERVO_TMC2209
+  #define AXIS1_SERVO_VELOCITY_MAX      100                       // maximum motor power, in %
+  #endif
+  #ifndef AXIS1_SERVO_DC_PWR_MIN
+  #define AXIS1_SERVO_DC_PWR_MIN        0.0F
+  #endif
+  #ifndef AXIS1_SERVO_DC_PWR_MAX
+  #define AXIS1_SERVO_DC_PWR_MAX        AXIS1_SERVO_VELOCITY_MAX
   #endif
   #ifndef AXIS1_SERVO_VELOCITY_FACTOR
   #define AXIS1_SERVO_VELOCITY_FACTOR   frequency*0               // converts frequency (counts per second) to velocity (in steps per second or DC motor PWM ADU range)
@@ -485,7 +548,7 @@
   #define AXIS1_SERVO_ACCELERATION      20                        // acceleration, in %/s
   #endif
   #ifndef AXIS1_SERVO_FEEDBACK
-  #define AXIS1_SERVO_FEEDBACK          FB_PID                    // type of feedback: FB_PID
+  #define AXIS1_SERVO_FEEDBACK          DUAL_PID
   #endif
 
   #ifndef AXIS1_SERVO_FLTR
@@ -519,9 +582,6 @@
   #ifndef AXIS1_ENCODER_REVERSE
   #define AXIS1_ENCODER_REVERSE        OFF
   #endif
-  #ifndef AXIS1_SERVO_FEEDBACK
-  #define AXIS1_SERVO_FEEDBACK         FB_PID
-  #endif
   #ifndef AXIS1_SERVO_PH1_STATE
   #define AXIS1_SERVO_PH1_STATE        LOW
   #endif
@@ -541,6 +601,9 @@
 #endif
 #ifndef AXIS2_STEPS_PER_DEGREE
 #define AXIS2_STEPS_PER_DEGREE         64.0
+#endif
+#ifndef AXIS2_COUNTS_PER_DEGREE
+#define AXIS2_COUNTS_PER_DEGREE        AXIS2_STEPS_PER_DEGREE
 #endif
 #ifndef AXIS2_REVERSE
 #define AXIS2_REVERSE                  OFF
@@ -595,7 +658,14 @@
 #endif
 #if AXIS2_DRIVER_MODEL >= STEP_DIR_DRIVER_FIRST && AXIS2_DRIVER_MODEL <= STEP_DIR_DRIVER_LAST
   #define AXIS2_DRIVER_PRESENT
-  #if AXIS2_DRIVER_MODEL >= TMC_DRIVER_FIRST
+  #define AXIS2_STEP_DIR_PRESENT
+  #if AXIS2_DRIVER_MODEL == TMC2240
+    #define TMC2240_PRESENT
+    #define AXIS2_STEP_DIR_TMC2240
+    #ifndef AXIS2_DRIVER_INTPOL
+      #define AXIS2_DRIVER_INTPOL ON
+    #endif
+  #elif AXIS2_DRIVER_MODEL >= TMC_DRIVER_FIRST
     #error "Config.h: TMC Drivers are not supported!"
   #else
     #define AXIS2_STEP_DIR_LEGACY
@@ -638,11 +708,17 @@
   #define AXIS2_PARAMETER5             AXIS2_DRIVER_IGOTO
   #define AXIS2_PARAMETER6             OFF
 #endif
-#if AXIS2_DRIVER_MODEL >= SERVO_DRIVER_FIRST
+#if AXIS2_DRIVER_MODEL == SERVO_PE || AXIS2_DRIVER_MODEL == SERVO_EE
   #define AXIS2_SERVO_PRESENT
 
   #ifndef AXIS2_SERVO_VELOCITY_MAX
-  #define AXIS2_SERVO_VELOCITY_MAX      100
+  #define AXIS2_SERVO_VELOCITY_MAX      100                       // maximum motor power, in %
+  #endif
+  #ifndef AXIS2_SERVO_DC_PWR_MIN
+  #define AXIS2_SERVO_DC_PWR_MIN        0.0F
+  #endif
+  #ifndef AXIS2_SERVO_DC_PWR_MAX
+  #define AXIS2_SERVO_DC_PWR_MAX        AXIS2_SERVO_VELOCITY_MAX
   #endif
   #ifndef AXIS2_SERVO_VELOCITY_FACTOR
   #define AXIS2_SERVO_VELOCITY_FACTOR   frequency*0
@@ -651,7 +727,7 @@
   #define AXIS2_SERVO_ACCELERATION      20
   #endif
   #ifndef AXIS2_SERVO_FEEDBACK
-  #define AXIS2_SERVO_FEEDBACK          FB_PID
+  #define AXIS2_SERVO_FEEDBACK          DUAL_PID
   #endif
 
   #ifndef AXIS2_SERVO_FLTR
@@ -685,9 +761,6 @@
   #ifndef AXIS2_ENCODER_REVERSE
   #define AXIS2_ENCODER_REVERSE         OFF
   #endif
-  #ifndef AXIS2_SERVO_FEEDBACK
-  #define AXIS2_SERVO_FEEDBACK          FB_PID
-  #endif
   #ifndef AXIS2_SERVO_PH1_STATE
   #define AXIS2_SERVO_PH1_STATE         LOW
   #endif
@@ -706,8 +779,15 @@
   #define STEP_DIR_LEGACY_PRESENT
 #endif
 
-#if defined(STEP_DIR_LEGACY_PRESENT)
+#if defined(STEP_DIR_LEGACY_PRESENT) || defined(TMC2240_PRESENT)
   #define STEP_DIR_MOTOR_PRESENT
+#endif
+
+#if AXIS1_DRIVER_MODEL == SERVO_PE || AXIS2_DRIVER_MODEL == SERVO_PE
+  #define SERVO_PE_PRESENT
+#endif
+#if AXIS1_DRIVER_MODEL == SERVO_EE || AXIS2_DRIVER_MODEL == SERVO_EE
+  #define SERVO_EE_PRESENT
 #endif
 
 // flag presence of servo motors

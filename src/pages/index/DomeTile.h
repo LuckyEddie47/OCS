@@ -27,20 +27,20 @@
   "&nbsp;&nbsp;" L_STATUS "<div id='dome_sta' class='aStatus'>%s</div><br/>";
 
   const char htmlDomeAltitudeStatus[] PROGMEM =
-  "&nbsp;&nbsp;" L_ALTITUDE "<div id='dome_alt' class='aStatus'>%1.1f&nbsp;&deg;</div><br/>";
+  "&nbsp;&nbsp;" L_ALTITUDE "<div id='dome_alt' class='aStatus'>%s&nbsp;&deg;</div><br/>";
 
   const char htmlDomeAzimuthStatus[] PROGMEM =
-  "&nbsp;&nbsp;" L_AZIMUTH "<div id='dome_azm' class='aStatus'>%1.1f&nbsp;&deg;</div><br/>";
+  "&nbsp;&nbsp;" L_AZIMUTH "<div id='dome_azm' class='aStatus'>%s&nbsp;&deg;</div><br/>";
 
   const char htmlDomeAltitude[] PROGMEM =
   "<label for='altitude'>" L_ALT " </label>"
-  "<input size='3' type='number' id='altitude' name='altitude' min='0' max='90'"
+  "<input size='3' type='number' id='altitude' name='altitude' min='0' max='90' autocomplete='off' "
   "style='border-radius:5px; color-scheme:" COLOR_THEME "; color:" COLOR_THEMED_INPUT_TEXT "; background-color:" COLOR_CONTROL_SELECTED "'"
   "onchange='s(\"dome_alt\",value)' value='%d'>&nbsp;&nbsp;";
 
   const char htmlDomeAzimuth[] PROGMEM =
   "<label for='azimuth'>" L_AZM " </label>"
-  "<input size='4' type='number' id='azimuth' name='azimuth' min='0' max='360'"
+  "<input size='4' type='number' id='azimuth' name='azimuth' min='0' max='360' autocomplete='off' "
   "style='border-radius:5px; color-scheme:" COLOR_THEME "; color:" COLOR_THEMED_INPUT_TEXT "; background-color:" COLOR_CONTROL_SELECTED "'"
   "onchange='s(\"dome_azm\",value)' value='%d'>&nbsp;&nbsp;";
 

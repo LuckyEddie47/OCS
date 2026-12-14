@@ -31,11 +31,8 @@
 #endif
 
 // Non-volatile storage ------------------------------------------------------------------------------
-#if NV_DRIVER == NV_DEFAULT
-  #define E2END 1023
-  #undef NV_DRIVER
-  #define NV_DRIVER NV_ESP
-#endif
+#define HAL_NV_DRIVER_DEFAULT NV_ESP
+#define HAL_NV_E2END_DEFAULT 1023
 
 //--------------------------------------------------------------------------------------------------
 // Internal MCU temperature (in degrees C)
@@ -43,13 +40,9 @@
 
 //--------------------------------------------------------------------------------------------------
 // General purpose initialize for HAL
-#define HAL_INIT() { analogWriteRange((int)log2(ANALOG_WRITE_RANGE + 1)); }
 
 //-----------------------------------------------------------------------------------------------------
 // Misc. includes and defines to support this processor's operation
 
 // MCU reset
 #define HAL_RESET() ESP.restart()
-
-// stand-in for delayNanoseconds(), assumes 80MHz clock
-#define delayNanoseconds(ns) { unsigned int c = ESP.getCycleCount() + ns/12.5F; do {} while ((int)(ESP.getCycleCount() - c) < 0); }

@@ -39,6 +39,7 @@ class Weather {
     void poll();
 
   private:
+    void initSkyCalibration();
     int getAvgSkyDiffTempIndex();
     void dtostrf2(float d, int i, int i1, float l, float h, char result[]);
 

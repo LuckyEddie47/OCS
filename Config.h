@@ -320,6 +320,7 @@
 // My additions
 #define AXIS1_ENCODER_A_PIN           SENSE7_PIN
 #define AXIS1_ENCODER_B_PIN           SENSE8_PIN
+#define AXIS1_ENCODER_REVERSE          ON
 #define AXIS1_ENABLE_PIN              RELAY15_PIN
 #define AXIS1_STEP_PIN                RELAY14_PIN
 #define AXIS1_DIR_PIN                 RELAY13_PIN

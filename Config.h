@@ -329,8 +329,6 @@
 #define AXIS1_ACCELERATION_TIME       0.2
 #define AXIS1_BACKLASH_RATE           AXIS1_SLEW_RATE_DESIRED
 #define SERVO_ANALOG_WRITE_FREQUENCY  100
-#define AXIS1_SERVO_VELOCITY_FACTOR   ((frequency > 0.0) && (frequency < 6143) ? 6143 : ((frequency < 0.0) && (frequency > -6143)) ? -6143 : 0.0)
-#define SERVO_ANALOG_WRITE_RANGE_MIN 0.95F // minimum fraction of the analog write range (0.0 to 1.0)
 #define AXIS1_SERVO_DC_PWR_MIN         95
 #define DEFAULT_POWER_DOWN_TIME      5000  // motor power down time, in milliseconds
 #define AXIS1_TARGET_TOLERANCE        1.0

@@ -383,6 +383,9 @@ void ServoMotor::poll() {
     {
       feedback->poll();
       velocity = control->out + currentDirection*currentFrequency;
+      // My changes
+      if (labs(motorSteps - encoderCounts) < 279) velocity = 0.0F;
+      // End my changes
     }
 
   } else velocity = 0.0F;
@@ -459,7 +462,12 @@ void ServoMotor::poll() {
   }
 
   #if DEBUG != OFF && defined(DEBUG_AXIS) && DEBUG_AXIS != OFF
-    if (axisNumber == DEBUG_AXIS) {
+
+    // My changes
+    // if (axisNumber == DEBUG_AXIS) {
+    if ((axisNumber == DEBUG_AXIS) && (velocityPercent != 0.0F)) {
+    // End my changes
+
       static uint16_t count = 0;
       count++;
       if (count % 10 == 0) {
@@ -469,10 +477,10 @@ void ServoMotor::poll() {
         if (axisNumber == 1) spas = AXIS1_COUNTS_PER_DEGREE/3600.0F; else if (axisNumber == 2) spas = AXIS2_COUNTS_PER_DEGREE/3600.0F;
 
 //      snprintf(s, sizeof(s), "Ax%dSvo: Delta %6ld, Motor %6ld, Encoder %6ld, Ax%dSvo_Power: %6.3f%%\r\n", (int)axisNumber, (motorCounts - encoderCounts), motorCounts, (long)encoderCounts, (int)axisNumber, velocityPercent);
+        snprintf(s, sizeof(s), "Motor: %6ld, Encoder: %6ld, Power: %6.3f\r\n", (long)motorSteps, (long)encoderCounts, velocityPercent);
 //      snprintf(s, sizeof(s), "Ax%dSvo: Motor %6ld, Encoder %6ld\r\n", (int)axisNumber, motorCounts, (long)encoderCounts);
 //      snprintf(s, sizeof(s), "Ax%dSvo: Delta %0.2f\r\n", (int)axisNumber, (motorCounts - (long)encoderCounts)/12.9425);
 //      snprintf(s, sizeof(s), "Ax%dSvo: DeltaASf: %0.2f, DeltaAS: %0.2f, Ax%dSvo_Power: %6.3f%%\r\n", (int)axisNumber, (motorCounts - encoderCounts)/spas, (motorCounts - unfilteredEncoderCounts)/spas, (int)axisNumber, velocityPercent);
-        snprintf(s, sizeof(s), "%0.2f, %6.3f%%\r\n", (motorCounts - unfilteredEncoderCounts)/spas, velocityPercent);
 
         D(s);
         UNUSED(spas);

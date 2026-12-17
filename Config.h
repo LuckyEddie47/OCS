@@ -332,7 +332,6 @@
 #define AXIS1_SERVO_DC_PWR_MIN         95
 #define DEFAULT_POWER_DOWN_TIME      5000  // motor power down time, in milliseconds
 #define AXIS1_TARGET_TOLERANCE        1.0
-#define AXIS1_NO_TRACKING
 #define SERVO_SAFETY_DISABLE
 #define AXIS2_STEP_PIN                OFF
 #define AXIS2_DIR_PIN                 OFF

@@ -407,9 +407,7 @@ void ServoMotor::poll() {
 
   if (feedback->manuallySwitchParameters) {
     if (!slewing && enabled) {
-      #ifndef AXIS1_NO_TRACKING
-        if (now - lastSlewingTime >= SERVO_SLEWING_TO_TRACKING_DELAY) feedback->selectTrackingParameters(); else feedback->selectSlewingParameters();
-      #endif
+      if (now - lastSlewingTime >= SERVO_SLEWING_TO_TRACKING_DELAY) feedback->selectTrackingParameters(); else feedback->selectSlewingParameters();
     } else {
       lastSlewingTime = now;
       feedback->selectSlewingParameters();

@@ -66,7 +66,15 @@
   }
 
   Motor& motor1 = motor_1;
-  Axis axis1(1, &PinsAxis1, &SettingsAxis1, AXIS_MEASURE_DEGREES);
+
+  // My changes
+  // Axis axis1(1, &PinsAxis1, &SettingsAxis1, AXIS_MEASURE_DEGREES);
+  #ifdef AXIS1_TARGET_TOLERANCE
+    Axis axis1(1, &PinsAxis1, &SettingsAxis1, AXIS_MEASURE_DEGREES, AXIS1_TARGET_TOLERANCE);
+  #else
+    Axis axis1(1, &PinsAxis1, &SettingsAxis1, AXIS_MEASURE_DEGREES);
+  #endif
+  // End my changes
 
   #if AXIS2_DRIVER_MODEL != OFF
     namespace {

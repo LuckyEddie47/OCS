@@ -155,7 +155,8 @@ bool Roof::close() {
       VLF("success");
       waitingForPark = true;
       parkWaitStart = millis();
-      lastError = RERR_NONE;
+      // Clear the faults too, they'd hide the wait and any park timeout
+      clearStatus();
       if (!parkMount()) {
         // Another client may already be parking the mount. Only the interlock
         // and mount status can authorize closing, regardless of this reply.

@@ -24,8 +24,9 @@ void Thermostat::init() {
   if (!nv().kv().getOrInit("HUMIDITY_SETPOINT", humiditySetpoint)) { DLF("WRN: Nv, init failed for HUMIDITY_SETPOINT"); }
 
   // start polling task
-  VF("MSG: Thermostat, start monitor task (rate 5 min priority 7)... ");
-  if (tasks.add(5*60*1000UL, 0, true, 7, thermostatWrapper, "Thermst")) { VLF("success"); } else { VLF("FAILED!"); }
+  if (tasks.add(5*60*1000UL, 0, true, 7, thermostatWrapper, "Thermst")) {
+    VLF("MSG: Thermostat, monitor task started (5min)");
+  } else { DLF("ERR: Thermostat, monitor task failed"); }
 }
 
 // control temperature & humidity in observatory, call once every 5 minutes
@@ -52,6 +53,9 @@ void Thermostat::poll() {
     if (!isnan(averageTemperature) && averageTemperature > getCoolSetpoint() && getCoolSetpoint() != 0
       #if COOL_WITH_ROOF_OPEN != ON && ROOF != OFF
         && roof.isClosed()
+      #endif
+      #if WEATHER_TEMPERATURE == ON
+        && (isnan(environment.getTemperature()) || environment.getTemperature() <= averageTemperature)
       #endif
     ) {
       relay.on(COOL_RELAY);

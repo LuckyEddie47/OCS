@@ -106,10 +106,6 @@ bool Park::unparkRequiresRestart() {
 // align the parked axes and return the dome to operation
 CommandError Park::restore() {
   if (!dome.ready) return CE_SLEW_ERR_HARDWARE_FAULT;
-  if (unparkRequiresRestart()) {
-    DLF("WRN: Dome, unpark requires reboot after servo park power-down");
-    return CE_PARKED;
-  }
   if (state == PS_UNPARKED) return CE_NONE;
   if (state != PS_PARKED) return CE_PARK_FAILED;
 

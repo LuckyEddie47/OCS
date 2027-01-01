@@ -18,40 +18,40 @@
 #include "../../lib/commands/CommandErrors.h"
 #include "../../Common.h"
 
-// -------------------------------------------------------------------------------------------------
-// PLUGIN CONFIGURATION
+/* ---------------------------------------------------------------------------------------------------------------------------------
+ * ADJUST THE FOLLOWING TO CONFIGURE THE MQTT PLUGIN -------------------------------------------------------------------------------
+ * <-Req'd = always must set, <-Often = usually must set, Option = optional, Adjust = adjust as req'd, Infreq = infrequently changed
+*/
+//      Parameter Name              Value   Default  Notes                                                                      Hint
 
-// Device identifier for MQTT topics - defaults to HOST_NAME if not overridden
-// This allows multiple controllers to connect to the same MQTT broker with unique topics
-// Override this if you need different MQTT topic names than your network hostname
-#ifndef MQTT_DEVICE_ID
-  #define MQTT_DEVICE_ID       HOST_NAME         //    HOST_NAME, Unique device identifier for MQTT topics.             Option
-#endif
+// BROKER --------------------------------------------------------------------------------------------------------------------------
+#define MQTT_BROKER_HOST  "192.168.7.215" //  "...", Broker IP address, e.g. "192.168.1.100". Host names aren't looked up.   <-Req'd
+#define MQTT_BROKER_PORT             1883 //   1883, Broker port, 1 to 65535.                                                 Infreq
+#define MQTT_USERNAME               "***" //     "", Broker login user name, "" for none.                                    <-Often
+#define MQTT_PASSWORD        "**********" //     "", Broker login password, "" for none.                                     <-Often
 
-// Compile-time check that MQTT_DEVICE_ID is not an empty string
-// HOST_NAME is always a string literal like "OCS" or ""
-#if defined(MQTT_DEVICE_ID)
-  static_assert(sizeof(MQTT_DEVICE_ID) > 1, "MQTT_DEVICE_ID cannot be empty - set HOST_NAME in Config.h");
-#endif
+// TOPICS --------------------------------------------------------------------------------------------------------------------------
+#define MQTT_DEVICE_ID          HOST_NAME // HOST_NAME, Topic prefix: <id>/cmd, /response, /echo, /status. Letters,          Option
+                                          //         numbers, _ and - only. Must be unique on the broker.
+#define MQTT_CLIENT_ID     MQTT_DEVICE_ID // MQTT_DEVICE_ID, Client identifier, must be unique on the broker.                 Infreq
 
-#ifndef MQTT_BROKER_HOST
-  #define MQTT_BROKER_HOST     "192.168.1.100"   //    "...", MQTT broker IP address (host names aren't looked up).     Option
-#endif
-#ifndef MQTT_BROKER_PORT
-  #define MQTT_BROKER_PORT     1883              //    1883, MQTT broker port.                                          Option
-#endif
-#ifndef MQTT_CLIENT_ID
-  #define MQTT_CLIENT_ID       MQTT_DEVICE_ID    //    MQTT_DEVICE_ID, MQTT client identifier.                          Option
-#endif
+// CONNECTION ----------------------------------------------------------------------------------------------------------------------
+// None of these wait: each is a deadline checked on a later pass, except MQTT_ETHERNET_CONNECT_TIMEOUT.
+#define MQTT_RECONNECT_DELAY         5000 //   5000, n. Where n=100..60000 (ms) before retrying a failed connection,          Infreq
+                                          //         doubling after each failure. A working connection that drops is retried at once.
+#define MQTT_RECONNECT_DELAY_MAX    60000 //  60000, n. Where n=MQTT_RECONNECT_DELAY..3600000 (ms), longest wait between retries. Infreq
+#define MQTT_CONNECT_TIMEOUT         5000 //   5000, n. Where n=100..60000 (ms), longest wait for the TCP connection to open.  Infreq
+#define MQTT_RESPONSE_TIMEOUT        5000 //   5000, n. Where n=100..60000 (ms), longest wait for the broker to answer a      Infreq
+                                          //         connect, subscribe or ping.
+#define MQTT_WRITE_STALL             5000 //   5000, n. Where n=100..60000 (ms) the broker can take nothing before the        Infreq
+                                          //         connection is dropped and remade.
+#define MQTT_KEEPALIVE                 60 //     60, n. Where n=1..65535 (seconds), MQTT keepalive interval.                  Infreq
+#define MQTT_ETHERNET_CONNECT_TIMEOUT  15 //     15, n. Where n=1..1000 (ms). W5100/W5500 only: longest a connect or close    Infreq
+                                          //         can hold up the controller. Raise only for a broker on a slow or distant network.
 
-#ifndef MQTT_USERNAME
-  #define MQTT_USERNAME        "onstep"          //    "onstep", MQTT username for authentication (empty "" = none).    Option
-#endif
-#ifndef MQTT_PASSWORD
-  #define MQTT_PASSWORD        "password"        //    "password", MQTT password for authentication (empty "" = none).  Option
-#endif
+// ---------------------------------------------------------------------------------------------------------------------------------
 
-// -------------------------------------------------------------------------------------------------
+#include "MqttValidate.h"
 
 #include "MqttClient.h"
 

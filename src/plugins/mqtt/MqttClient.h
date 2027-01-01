@@ -13,24 +13,7 @@
 
 #include "MqttTransport.h"
 
-#ifndef MQTT_CONNECT_TIMEOUT
-  #define MQTT_CONNECT_TIMEOUT   5000   // ms, longest wait for the TCP connection to the broker
-#endif
-#ifndef MQTT_RESPONSE_TIMEOUT
-  #define MQTT_RESPONSE_TIMEOUT  5000   // ms, longest wait for CONNACK, SUBACK or a ping response
-#endif
-#ifndef MQTT_WRITE_STALL
-  #define MQTT_WRITE_STALL       5000   // ms, the connection is dropped if the broker takes nothing for this long
-#endif
-#ifndef MQTT_RECONNECT_DELAY
-  #define MQTT_RECONNECT_DELAY   5000   // ms before the first retry, doubling after each failure
-#endif
-#ifndef MQTT_RECONNECT_DELAY_MAX
-  #define MQTT_RECONNECT_DELAY_MAX 60000 // ms, longest wait between retries
-#endif
-#ifndef MQTT_KEEPALIVE
-  #define MQTT_KEEPALIVE         60     // s
-#endif
+// connection settings are in Mqtt.h
 
 #define MQTT_TX_BUFFER           1024   // outgoing packets waiting for the network
 #define MQTT_RX_BUFFER           512    // the most of one incoming packet that is kept

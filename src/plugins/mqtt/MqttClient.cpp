@@ -2,7 +2,7 @@
 // MQTT Plugin - a small MQTT 3.1.1 client that never waits
 // ======================================================================================
 
-#include "MqttClient.h"
+#include "Mqtt.h"   // the settings, then MqttClient.h
 
 #define MQTT_CONNECT_PACKET   0x10
 #define MQTT_CONNACK_PACKET   0x20

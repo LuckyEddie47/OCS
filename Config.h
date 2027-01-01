@@ -337,7 +337,7 @@
 #define AXIS2_DIR_PIN                 OFF
 #define AXIS1_SENSE_HOME_PIN          ASENSE2_PIN
 #define AXIS1_SENSE_HOME_INIT         INPUT_PULLUP
-#define MLX_OFFSET                    -8  //    My MLX90614 setup has an offset (due to mirror?)
+#define MLX_OFFSET                    0   //    My MLX90614 setup has an offset (due to mirror?)
 
 #define AXIS2_DRIVER_MODEL            OFF //    OFF, Enter driver model to activate the (optional) dome Altitude axis.        Option
 #define AXIS2_DRIVER_MICROSTEPS       OFF //    OFF, n. Microstep mode when tracking.                                         Option

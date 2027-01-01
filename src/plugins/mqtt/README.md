@@ -48,7 +48,7 @@ Add an entry in `Plugins.config.h` (identical for both OnStepX and OCS):
 ```
 The plugin can be any of PLUGIN1 to PLUGIN8. Commands received over MQTT go through the controller's full command processing, other plugins included, wherever the MQTT plugin is in the list. PLUGINn_COMMAND_PROCESSING must be ON: that is how commands from other channels reach the echo topic.
 
-Configure your MQTT broker settings in `mqtt/Mqtt.h`:
+Configure the plugin in the settings section at the top of `mqtt/Mqtt.h`, laid out like `Config.h`. All MQTT settings are set there. Every setting is checked when the firmware is built (see `mqtt/MqttValidate.h`), so a mistyped broker IP address, a bad device ID or an out-of-range number stops the build with a message naming the setting.
 
 ```cpp
 #define MQTT_BROKER_HOST       "192.168.1.100"   // Your MQTT broker's IP address
@@ -61,10 +61,10 @@ Configure your MQTT broker settings in `mqtt/Mqtt.h`:
 
 By default, the plugin uses `HOST_NAME` (from your main Config.h) to create unique MQTT topics. This allows multiple controllers to connect to the same broker without conflicts.
 
-If you need to override the device identifier (e.g., to use different names for MQTT than your network hostname), add this line in `mqtt/Mqtt.h` before the other configuration:
+If you need to override the device identifier (e.g., to use different names for MQTT than your network hostname), change its line in `mqtt/Mqtt.h`:
 
 ```cpp
-#define MQTT_DEVICE_ID         "Telescope"       // Override default HOST_NAME
+#define MQTT_DEVICE_ID        "Telescope" // HOST_NAME, Topic prefix ...
 ```
 
 Example multi-controller setup:
@@ -72,16 +72,16 @@ Example multi-controller setup:
 - **Auxiliary devices**: Override with `#define MQTT_DEVICE_ID "Auxiliary"` → topics like `Auxiliary/cmd`
 - **Observatory control**: Override with `#define MQTT_DEVICE_ID "Observatory"` → topics like `Observatory/cmd`
 
-**Important**: MQTT_DEVICE_ID must contain only letters (A-Z, a-z), numbers (0-9), underscore (_), and hyphen (-). Spaces and special characters are not allowed and will cause a compile error with a descriptive message.
+**Important**: MQTT_DEVICE_ID must contain only letters (A-Z, a-z), numbers (0-9), underscore (_), and hyphen (-). Spaces and other characters stop the build with an error naming the setting.
 
 ## Configuration
 
 ### MQTT Broker Settings
 
-Edit these values in `Mqtt.h` to match your MQTT broker configuration:
+Set these in `Mqtt.h` to match your MQTT broker:
 
 - `MQTT_BROKER_HOST`: IP address of your MQTT broker, e.g. `"192.168.1.100"`. A host name isn't accepted: looking one up would make the controller wait for DNS. If it isn't an IP address the plugin reports an error at start-up and stays off
-- `MQTT_BROKER_PORT`: Port number (default: 1883 for non-SSL)
+- `MQTT_BROKER_PORT`: Port number, 1 to 65535 (default: 1883 for non-SSL)
 - `MQTT_USERNAME`: Username for MQTT authentication (leave as empty string `""` if no auth)
 - `MQTT_PASSWORD`: Password for MQTT authentication (leave as empty string `""` if no auth)
 
@@ -113,15 +113,15 @@ The plugin monitors connection health and provides status information:
 
 None of these wait: each is a deadline the plugin checks on its next pass.
 
-- `MQTT_RECONNECT_DELAY`: Time in milliseconds before retrying a failed connection (default: 5000). The wait doubles after each failed attempt. A working connection that drops is retried straight away
-- `MQTT_RECONNECT_DELAY_MAX`: Longest wait between reconnection attempts in milliseconds (default: 60000)
-- `MQTT_CONNECT_TIMEOUT`: Longest time in milliseconds for the TCP connection to the broker to open (default: 5000)
-- `MQTT_RESPONSE_TIMEOUT`: Longest time in milliseconds for the broker to answer a connect, subscribe or ping (default: 5000)
-- `MQTT_WRITE_STALL`: If the broker takes nothing that is waiting to be sent for this many milliseconds, the connection is dropped and remade (default: 5000). This catches a broker that has stopped reading
-- `MQTT_KEEPALIVE`: MQTT keepalive interval in seconds (default: 60)
-- `MQTT_ETHERNET_CONNECT_TIMEOUT`: W5100/W5500 only: the longest a connection attempt can hold up the controller, in milliseconds (default: 200). See "How it works"
+- `MQTT_RECONNECT_DELAY`: Time in milliseconds before retrying a failed connection, 100 to 60000 (default: 5000). The wait doubles after each failed attempt. A working connection that drops is retried straight away
+- `MQTT_RECONNECT_DELAY_MAX`: Longest wait between reconnection attempts in milliseconds, `MQTT_RECONNECT_DELAY` to 3600000 (default: 60000)
+- `MQTT_CONNECT_TIMEOUT`: Longest time in milliseconds for the TCP connection to the broker to open, 100 to 60000 (default: 5000)
+- `MQTT_RESPONSE_TIMEOUT`: Longest time in milliseconds for the broker to answer a connect, subscribe or ping, 100 to 60000 (default: 5000)
+- `MQTT_WRITE_STALL`: If the broker takes nothing that is waiting to be sent for this many milliseconds, the connection is dropped and remade, 100 to 60000 (default: 5000). This catches a broker that has stopped reading
+- `MQTT_KEEPALIVE`: MQTT keepalive interval in seconds, 1 to 65535 (default: 60)
+- `MQTT_ETHERNET_CONNECT_TIMEOUT`: W5100/W5500 only: the longest a connection attempt can hold up the controller, in milliseconds, 1 to 1000 (default: 15). Closing a connection can take as long. Raise it only if the broker is on a slow or distant network. See "How it works"
 
-All of these, and the broker settings above, are `#ifndef` guarded, so they can also be defined in `Plugins.config.h` before `#include "mqtt/Mqtt.h"`.
+The defaults above are the values `Mqtt.h` ships with. Every setting must be present in `Mqtt.h`: there are no fallback values.
 
 **Quality of Service (QoS):**
 
@@ -227,7 +227,7 @@ When connection is restored, "online" status is published immediately. For grace
 - **Per network:**
   - ESP32 WiFi: non-blocking lwIP sockets. Nothing waits.
   - Teensy 4.1 built-in Ethernet (NativeEthernet): non-blocking connect. Nothing waits.
-  - W5100/W5500 (Arduino Ethernet / EthernetX): the library can only connect by waiting, so a connection attempt holds up the controller for up to `MQTT_ETHERNET_CONNECT_TIMEOUT` (200 ms) when the broker doesn't answer, and closing a connection can take as long. On a mount, no connection attempt is started while it slews, and failed attempts back off to one a minute.
+  - W5100/W5500 (Arduino Ethernet / EthernetX): the library can only connect by waiting, so a connection attempt holds up the controller for up to `MQTT_ETHERNET_CONNECT_TIMEOUT` (15 ms) when the broker doesn't answer, and closing a connection can take as long. On a mount, no connection attempt is started while it slews, and failed attempts back off to one a minute.
   - On every network, writes are limited to the space the network has free, so a library never waits to send.
 - **Command side.** A priority 5 task (the priority of the serial command channels) runs one MQTT command every 2 ms at most, using the same parser and reply rules as a serial channel, and queues the reply for publishing.
 - **Echoes.** The plugin's command processing hook only copies each command from another channel into a queue; it never touches the network.

@@ -12,9 +12,10 @@
 //  ESP32 WiFi          lwIP BSD sockets used directly (non-blocking connect, MSG_DONTWAIT):
 //                      no waits at all.
 //  W5100/W5500         Arduino Ethernet 2.0 / EthernetX: connect waits until connected or
-//                      MQTT_ETHERNET_CONNECT_TIMEOUT (200 ms) - only when the broker host
+//                      MQTT_ETHERNET_CONNECT_TIMEOUT (15 ms) - only when the broker host
 //                      doesn't answer. Writes are limited to availableForWrite(), so the
-//                      library's send loop never has to wait. stop() waits up to the same 200 ms.
+//                      library's send loop never has to wait. stop() waits up to the same 15 ms,
+//                      then closes the socket without waiting for the broker.
 //  Teensy 4.1 native   NativeEthernet: connectPoll(true) makes connect non-blocking; writes are
 //                      limited to availableForWrite() (its send loop has no timeout at all).
 // ======================================================================================
@@ -22,9 +23,7 @@
 
 #include "../../Common.h"
 
-#ifndef MQTT_ETHERNET_CONNECT_TIMEOUT
-  #define MQTT_ETHERNET_CONNECT_TIMEOUT 200   // ms, longest a connect can wait where the library can't connect without waiting
-#endif
+// MQTT_ETHERNET_CONNECT_TIMEOUT is set in Mqtt.h
 
 enum MqttTcpState : uint8_t { MQTT_TCP_PENDING, MQTT_TCP_UP, MQTT_TCP_FAILED };
 
@@ -164,7 +163,7 @@ enum MqttTcpState : uint8_t { MQTT_TCP_PENDING, MQTT_TCP_UP, MQTT_TCP_FAILED };
       bool linkUp() { return ethernetManager.active && Ethernet.linkStatus() == LinkON; }
       bool startConnect(const uint8_t ip[4], uint16_t port) {
         stop();
-        client.setConnectionTimeout(MQTT_ETHERNET_CONNECT_TIMEOUT);
+        client.setConnectionTimeout(200);   // connect doesn't wait here (connectPoll), so not MQTT_ETHERNET_CONNECT_TIMEOUT
         client.connectPoll(true);   // connect() returns at once; connectPoll() reports when it's up
         if (!client.connect(IPAddress(ip[0], ip[1], ip[2], ip[3]), port)) return false;
         started = true; up = false;
